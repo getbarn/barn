@@ -6,11 +6,11 @@ import (
 	"io/fs"
 )
 
-// The Catalog snapshot: a copy of the signed Catalog built into Laneway, so
+// The Catalog snapshot: a copy of the signed Catalog built into Barn, so
 // that a fresh install that can't reach the Catalog, and has no copy kept
 // from an earlier fetch, still knows which Catalog Plugins a Project needs
 // and can name them when Linking fails (spec #48, story 3). It is only a
-// fallback: Laneway always prefers the Catalog it fetches, then the copy it
+// fallback: Barn always prefers the Catalog it fetches, then the copy it
 // kept, and it checks the snapshot's signature like theirs.
 //
 // The snapshot is snapshot/catalog.json and its signature beside it
@@ -32,7 +32,7 @@ const SnapshotFile = "catalog.json"
 //go:embed snapshot
 var snapshotFiles embed.FS
 
-// builtInSnapshot is the Catalog snapshot built into Laneway and its
+// builtInSnapshot is the Catalog snapshot built into Barn and its
 // signature, or nil ones if there is none yet.
 func builtInSnapshot() (data, sig []byte) {
 	data, err := fs.ReadFile(snapshotFiles, "snapshot/"+SnapshotFile)

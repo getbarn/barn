@@ -7,7 +7,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/lanewayhq/laneway/internal/api"
+	"github.com/getbarn/barn/internal/api"
 )
 
 func runStatus(ctx context.Context, env Env, args []string) error {
@@ -24,7 +24,7 @@ func runStatus(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	if len(projects) == 0 {
-		fmt.Fprintln(env.Stdout, "No Projects linked yet. Run `lane link` inside a git repository.")
+		fmt.Fprintln(env.Stdout, "No Projects linked yet. Run `barn link` inside a git repository.")
 		printPluginUpdates(ctx, env, c)
 		return nil
 	}
@@ -67,7 +67,7 @@ func runStatus(ctx context.Context, env Env, args []string) error {
 	return nil
 }
 
-// mergeColumns are the BRANCH and MERGE columns of `lane status` for the
+// mergeColumns are the BRANCH and MERGE columns of `barn status` for the
 // Worktree w of the Project p. Neither has spaces, so scripts can read the
 // table by column. The main Worktree is on the Default Branch. A linked
 // Worktree is "merged" or "unmerged:<commits>", then ",changed:<files>" if

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/dashboard"
+	"github.com/getbarn/barn/internal/dashboard"
 )
 
 // The Dashboard is served on a Unix socket next to the API socket (so the

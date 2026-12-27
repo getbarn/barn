@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
 // A Plugin added by hand (from a directory or a GitHub repository) is pinned
-// to the hash its module had when added (spec #48, ADR-0007): Laneway runs
+// to the hash its module had when added (spec #48, ADR-0007): Barn runs
 // the copy it installed, never its source, so a later change to the source
-// changes nothing until `lane plugin update`, which shows the new hash.
+// changes nothing until `barn plugin update`, which shows the new hash.
 
 // updateHandAdded installs what the source of the Plugin name, added by
 // hand, has now, or with req.Preview only reads and checks it, so the
@@ -29,7 +29,7 @@ func (d *Daemon) updateHandAdded(ctx context.Context, name string, req api.Updat
 	}
 	if was.Source == plugin.CatalogSource {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeBadRequest,
-			Message: fmt.Sprintf("Plugin %s came from the Catalog, so it is updated from the Catalog with `lane plugin update`", name)}
+			Message: fmt.Sprintf("Plugin %s came from the Catalog, so it is updated from the Catalog with `barn plugin update`", name)}
 	}
 	p, src, source, done, err := d.readHandAdded(ctx, was)
 	if err != nil {
@@ -60,7 +60,7 @@ func (d *Daemon) updateHandAdded(ctx context.Context, name string, req api.Updat
 	p, _, err = d.plugins.AddPreviewed(src, source, was.Global, req.Digest) // a machine-wide Plugin stays machine-wide
 	if errors.Is(err, plugin.ErrChanged) {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeSourceChanged,
-			Message: fmt.Sprintf("%s changed since it was shown, so Plugin %s wasn't updated; run `lane plugin update %s` again to see what it has now", source, name, name)}
+			Message: fmt.Sprintf("%s changed since it was shown, so Plugin %s wasn't updated; run `barn plugin update %s` again to see what it has now", source, name, name)}
 	}
 	if err != nil {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeInvalidPlugin, Message: err.Error()}
@@ -88,7 +88,7 @@ func (d *Daemon) readHandAdded(ctx context.Context, was plugin.Plugin) (p plugin
 	if p.Name != was.Name {
 		done()
 		return plugin.Plugin{}, "", "", nil, &api.Error{Code: api.CodeInvalidPlugin,
-			Message: fmt.Sprintf("%s now has Plugin %s, not %s; add it with `lane plugin add %s` if you want it", was.Source, p.Name, was.Name, was.Source)}
+			Message: fmt.Sprintf("%s now has Plugin %s, not %s; add it with `barn plugin add %s` if you want it", was.Source, p.Name, was.Name, was.Source)}
 	}
 	p.Source, p.Global = source, was.Global
 	return p, src, source, done, nil
@@ -103,7 +103,7 @@ type handCheck struct {
 }
 
 // handAddedUpdates are the updates the sources of the Plugins added by hand
-// offer, by Plugin name, as `lane plugin update` would find them: each
+// offer, by Plugin name, as `barn plugin update` would find them: each
 // source checked at most once in catalogMaxAge (a GitHub release is
 // downloaded to check it), giving up after updateCheckTimeout.
 func (d *Daemon) handAddedUpdates(ctx context.Context, pins map[string][]config.Pin) map[string]api.PluginUpdate {

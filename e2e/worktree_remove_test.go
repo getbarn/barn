@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// statusRows are the first column of each row of `lane status`: the main
+// statusRows are the first column of each row of `barn status`: the main
 // Worktrees' Project names and the linked Worktrees' names.
 func statusRows(t *testing.T, d *testkit.Daemon) []string {
 	t.Helper()
@@ -63,7 +63,7 @@ func TestRemovingAMergedCleanWorktreeDeletesItsCheckoutAndBranchAndItsDatabaseBe
 	}
 	for _, row := range statusRows(t, d) {
 		if row == "feature" {
-			t.Errorf("lane status still lists the Worktree feature")
+			t.Errorf("barn status still lists the Worktree feature")
 		}
 	}
 	waitForOrphans(t, d, "remove_merged__feature")
@@ -197,10 +197,10 @@ func TestTheMainWorktreeAndALockedWorktreeAreNotRemoved(t *testing.T) {
 	} {
 		res := d.RunCLI(repo.Dir, args...)
 		if res.ExitCode == 0 {
-			t.Fatalf("lane %v exited 0:\n%s", args, res.Output())
+			t.Fatalf("barn %v exited 0:\n%s", args, res.Output())
 		}
 		assertContains(t, res.Stderr, "the main Worktree of \"remove-refused\" can't be Removed")
-		assertContains(t, res.Stderr, "lane unlink")
+		assertContains(t, res.Stderr, "barn unlink")
 	}
 
 	res := d.RunCLI(repo.Dir, "worktree", "remove", "feature", "--force")

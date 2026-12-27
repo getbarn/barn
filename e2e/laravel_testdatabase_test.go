@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
-	"github.com/lanewayhq/laneway/internal/testkit/mysqlwire"
+	"github.com/getbarn/barn/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit/mysqlwire"
 )
 
 // Test Databases of the Laravel Recipe (database.test = auto) through Seam 1,
@@ -121,8 +121,8 @@ func TestAWorktreeStartWarnsWhenPHPUnitConfigBypassesTheTestDatabase(t *testing.
 
 	startByBrowsing(t, d, "lara-start-phpunit.localhost")
 
-	out := waitForLogs(t, d, repo.Dir, []string{"logs", "web"}, "laneway: Test Database warning: ")
-	assertContains(t, out, `laneway: Test Database warning: phpunit.xml sets DB_DATABASE to "laravel_testing"`)
+	out := waitForLogs(t, d, repo.Dir, []string{"logs", "web"}, "barn: Test Database warning: ")
+	assertContains(t, out, `barn: Test Database warning: phpunit.xml sets DB_DATABASE to "laravel_testing"`)
 	assertFile(t, filepath.Join(repo.Dir, "phpunit.xml"), laravelPHPUnitHardCodingTheDatabase)
 }
 

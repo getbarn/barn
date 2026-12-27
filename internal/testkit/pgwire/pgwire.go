@@ -1,6 +1,6 @@
 // Package pgwire is a small Postgres client for tests: just enough of the
-// frontend/backend protocol (v3) to read and change databases in Laneway's
-// Postgres Service, as an app would. Laneway itself carries no Postgres
+// frontend/backend protocol (v3) to read and change databases in Barn's
+// Postgres Service, as an app would. Barn itself carries no Postgres
 // client: it manages databases with the commands in the Postgres Engine's
 // manifest, run inside the Service's container (package engine). It logs in
 // (cleartext, MD5 or SCRAM-SHA-256 passwords) and runs simple queries, whose
@@ -51,7 +51,7 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s: %s (SQLSTATE %s)", strings.ToLower(e.Severity), msg, e.Code)
 }
 
-// SQLSTATE codes Laneway acts on.
+// SQLSTATE codes Barn acts on.
 const (
 	// ObjectInUse: CREATE DATABASE … TEMPLATE while others are connected
 	// to the template, among others.

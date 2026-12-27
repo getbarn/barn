@@ -14,17 +14,17 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/lanewayhq/laneway/internal/database"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/envpatch"
+	"github.com/getbarn/barn/internal/database"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/envpatch"
 )
 
 // LocalFileName is the gitignored per-developer config file. It overrides
-// laneway.toml.
-const LocalFileName = "laneway.local.toml"
+// barn.toml.
+const LocalFileName = "barn.local.toml"
 
-// Layer is one source of config: a Recipe's defaults, laneway.toml or
-// laneway.local.toml. A nil pointer or a missing map entry means the layer
+// Layer is one source of config: a Recipe's defaults, barn.toml or
+// barn.local.toml. A nil pointer or a missing map entry means the layer
 // doesn't set that key, so an earlier layer's value stands. Layers are merged
 // by the Recipe Resolver, never by decoding several files into one value.
 type Layer struct {
@@ -55,7 +55,7 @@ type Layer struct {
 	// seconds however big they are, while tens of thousands of thumbnails
 	// take minutes though they are well under 1GB.
 	BucketCopyLimit *Size `toml:"bucket_copy_limit"`
-	// Env is the Env Patch: the keys Laneway owns in each Worktree's .env,
+	// Env is the Env Patch: the keys Barn owns in each Worktree's .env,
 	// keyed by env key ([env] table). Values are templates such as
 	// "{url}"; see envpatch.Variables.
 	Env map[string]string `toml:"env"`
@@ -85,13 +85,13 @@ type Layer struct {
 	Buckets map[string]BucketLayer `toml:"buckets"`
 	// Plugins are Plugins the Project uses, by name, besides those whose
 	// Recipe, Integrations or Engines it uses: their hooks fire in it. A
-	// machine-wide Plugin may only be named in laneway.local.toml (or the
-	// global config), never in laneway.toml (see Layer.Personal).
+	// machine-wide Plugin may only be named in barn.local.toml (or the
+	// global config), never in barn.toml (see Layer.Personal).
 	Plugins []string `toml:"plugins"`
 }
 
 // Personal reports whether the layer is the developer's own config,
-// laneway.local.toml, rather than committed config or a Recipe's: only
+// barn.local.toml, rather than committed config or a Recipe's: only
 // personal config may turn on a machine-wide Plugin.
 func (l Layer) Personal() bool {
 	return filepath.Base(l.Source) == LocalFileName
@@ -115,10 +115,10 @@ func checkPluginNames(names []string) error {
 	return nil
 }
 
-// WorktreeLayer is the [worktree] table: where `lane worktree add` creates
-// worktrees and what Laneway does when a Worktree is prepared and removed.
+// WorktreeLayer is the [worktree] table: where `barn worktree add` creates
+// worktrees and what Barn does when a Worktree is prepared and removed.
 type WorktreeLayer struct {
-	// Root is the directory `lane worktree add` creates worktrees in. A
+	// Root is the directory `barn worktree add` creates worktrees in. A
 	// relative path is relative to the main Worktree's directory.
 	Root *string `toml:"root"`
 	// Copy are paths, relative to the Worktree, copied from the main
@@ -203,12 +203,12 @@ var DatabaseTests = []string{"on", "off", "auto"}
 // ProcessLayer is one [processes.<name>] table.
 type ProcessLayer struct {
 	// Command is run with `sh -c` in the Worktree. Every `{port}` in it is
-	// replaced with the port Laneway picked for the Process, which is also
+	// replaced with the port Barn picked for the Process, which is also
 	// in $PORT. In an HTTP Process, every `{vite_config}` is replaced with
-	// the path of a Vite config Laneway writes around the Worktree's own, for
+	// the path of a Vite config Barn writes around the Worktree's own, for
 	// `vite --config {vite_config}`: Vite's live reload then goes through
-	// the Process's host on Laneway's proxy. Every `{php_ini_dir}` is replaced
-	// with the directory of PHP settings Laneway writes for development, for
+	// the Process's host on Barn's proxy. Every `{php_ini_dir}` is replaced
+	// with the directory of PHP settings Barn writes for development, for
 	// `PHP_INI_SCAN_DIR=$PHP_INI_SCAN_DIR:{php_ini_dir} php …`.
 	Command *string `toml:"command"`
 	// Primary marks the Process that serves the Worktree's Domain. A Project
@@ -220,14 +220,14 @@ type ProcessLayer struct {
 	// StartMode is when the Process runs: "lazy" (the default) starts it
 	// with its Worktree on the first request and stops it when the
 	// Worktree is Idle, "always" keeps it running from when the daemon
-	// starts, and "manual" only runs it through `lane up <process>`.
+	// starts, and "manual" only runs it through `barn up <process>`.
 	StartMode *string `toml:"start_mode"`
 	// HTTP marks a Process that serves HTTP on its {port}. Other than the
 	// Primary Process, which always does, it is served at
 	// <process>.<domain>. Processes that aren't HTTP get no port.
 	HTTP *bool `toml:"http"`
 	// StaticDir is a directory, relative to the Worktree, whose files
-	// Laneway serves itself for requests to this HTTP Process, such as
+	// Barn serves itself for requests to this HTTP Process, such as
 	// Laravel's "public": a GET or HEAD for a path that is an existing file
 	// there (not a directory, not a .php script) never reaches the Process.
 	StaticDir *string `toml:"static_dir"`
@@ -236,7 +236,7 @@ type ProcessLayer struct {
 // StartModes are the valid values of processes.<name>.start_mode.
 var StartModes = []string{"lazy", "always", "manual"}
 
-// LoadLayers reads dir's laneway.toml and then laneway.local.toml, in the
+// LoadLayers reads dir's barn.toml and then barn.local.toml, in the
 // order they apply. Missing files are skipped.
 func LoadLayers(dir string) ([]Layer, error) {
 	var layers []Layer
@@ -286,7 +286,7 @@ func ParseLayer(source string, data []byte) (Layer, error) {
 			return Layer{}, fmt.Errorf("%s: %s moved into the [worktree] table: write it as %s under [worktree]", source, key, moved)
 		}
 		if personalKeys[key.String()] {
-			return Layer{}, fmt.Errorf("%s: %s is personal: set it in your own config, ~/.config/laneway/config.toml, not a Project's", source, key)
+			return Layer{}, fmt.Errorf("%s: %s is personal: set it in your own config, ~/.config/barn/config.toml, not a Project's", source, key)
 		}
 		// A Bucket has nothing else to set, so anything else is a mistake.
 		if len(key) > 2 && key[0] == "buckets" {
@@ -296,7 +296,7 @@ func ParseLayer(source string, data []byte) (Layer, error) {
 	if err := l.validate(); err != nil {
 		return Layer{}, fmt.Errorf("%s: %w", source, err)
 	}
-	// Unknown keys only warn, so a config written for a newer Laneway, or
+	// Unknown keys only warn, so a config written for a newer Barn, or
 	// with a typo, still loads. Only the outermost unknown key is reported.
 	unknown := map[string]bool{}
 	for _, key := range md.Undecoded() {
@@ -325,11 +325,11 @@ func bucketKeys(l Layer) []toml.Key {
 	return keys
 }
 
-// CheckEngines checks what in the layer needs an Engine Laneway can run,
+// CheckEngines checks what in the layer needs an Engine Barn can run,
 // one of engines.Installed: the Services it declares, database.engine, and
 // the Service variables its templates use. Engines come from Plugins, so
 // this is checked once they are known, when the Recipe Resolver merges the
-// layer, not when it's parsed. Naming one Laneway can fetch from the
+// layer, not when it's parsed. Naming one Barn can fetch from the
 // Catalog is an engine.NotInstalled error rather than an unknown Engine.
 // Errors name the layer's Source and the key at fault.
 func (l Layer) CheckEngines(engines engine.Known) error {
@@ -359,7 +359,7 @@ func (l Layer) checkEngines(engines engine.Known) error {
 			if err == nil {
 				continue
 			}
-			// A Service variable of an Engine Laneway can fetch, such as
+			// A Service variable of an Engine Barn can fetch, such as
 			// {redis_port}, isn't unknown.
 			if fetchErr := engines.TemplateError(func(v string) bool { return envpatch.Uses(tmpl, v) }); fetchErr != nil {
 				err = fetchErr

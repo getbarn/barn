@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/testkit"
-	"github.com/lanewayhq/laneway/internal/testkit/mysqlwire"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit/mysqlwire"
 )
 
 // TestMariaDBDatabasesOnARealContainerEngine is the slow tier for the
@@ -210,7 +210,7 @@ func TestMariaDBDatabasesOnARealContainerEngine(t *testing.T) {
 					t.Error("the connection to the dropped database still works")
 				}
 
-				// The data is in Laneway's volume: it survives the container
+				// The data is in Barn's volume: it survives the container
 				// stopping.
 				d.MustRunCLI(d.Home, "services", "down", "mariadb:"+version)
 				if got := myColumn(t, dialMySQL(t, d, port, "maria_real"), "SELECT body FROM notes"); !slices.Equal(got, []string{"main-data"}) {

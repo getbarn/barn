@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // storeImage is the image of the store test Engine, whose Service Domains

@@ -14,7 +14,7 @@
 //	                    its Env Patch; with preview, only report the Env Patch)
 //	GET  /v1/worktree?dir=<abs path> -> WorktreeInfo  (the Worktree containing dir)
 //	GET  /v1/info?dir=<abs path> -> Info  (everything about the Worktree containing
-//	                    dir: the stable contract `lane info --json` prints)
+//	                    dir: the stable contract `barn info --json` prints)
 //	GET  /v1/daemon     -> DaemonInfo
 //	POST /v1/root-domain  RootDomainRequest -> RootDomainResponse  (make it the Root Domain
 //	                    now: names move, Env Patches are applied again, running
@@ -69,7 +69,7 @@ type Project struct {
 	// Worktrees are the Project's Worktrees, the main one first.
 	Worktrees []Worktree `json:"worktrees"`
 	// Warnings are problems with the whole Project, such as Catalog
-	// Plugins it needs that Laneway couldn't fetch when it started. Each of
+	// Plugins it needs that Barn couldn't fetch when it started. Each of
 	// its Worktrees' setup warnings has them too. Only GET /v1/projects and
 	// GET /v1/events fill them in.
 	Warnings []string `json:"warnings,omitempty"`
@@ -95,7 +95,7 @@ type Worktree struct {
 	Main bool   `json:"main"`
 	// Domain is the hostname the Worktree is served at.
 	Domain string `json:"domain,omitempty"`
-	// PrimaryDomain is the Domain Laneway gives out for the Worktree: its
+	// PrimaryDomain is the Domain Barn gives out for the Worktree: its
 	// newest Alias, or Domain if it has none. Empty with Domain.
 	PrimaryDomain string `json:"primaryDomain,omitempty"`
 	// State is one of the Worktree* run states. Only GET /v1/projects
@@ -125,7 +125,7 @@ type Worktree struct {
 	// GET /v1/projects and GET /v1/events fill it in.
 	Created time.Time `json:"created,omitzero"`
 	// StaleEnvKeys are the keys in the Worktree's env files, outside its
-	// Env Patch, whose values name a host under a Root Domain Laneway no
+	// Env Patch, whose values name a host under a Root Domain Barn no
 	// longer serves (as in Info). Never their values. Only GET /v1/projects
 	// and GET /v1/events fill them in.
 	StaleEnvKeys []StaleEnvKey `json:"staleEnvKeys,omitempty"`
@@ -135,7 +135,7 @@ type Worktree struct {
 }
 
 // StaleEnvKey is a key in one of a Worktree's env files whose value still
-// names a Root Domain Laneway no longer serves.
+// names a Root Domain Barn no longer serves.
 type StaleEnvKey struct {
 	// Key is the key's name, such as "VITE_WEBSITE_URL".
 	Key string `json:"key"`
@@ -145,7 +145,7 @@ type StaleEnvKey struct {
 }
 
 // MergeStatus is whether a linked Worktree's work is safe on its Project's
-// Default Branch. Laneway reads it from git without fetching: a commit is
+// Default Branch. Barn reads it from git without fetching: a commit is
 // merged once it, or a commit with the same patch (a rebase merge), is on
 // the local Default Branch or on the remote one as last fetched. Squash
 // merges can't be told apart locally, so their commits show as unmerged.
@@ -170,7 +170,7 @@ type MergeStatus struct {
 	// of them.
 	ChangedFiles []ChangedFile `json:"changedFiles,omitempty"`
 	// Locked is true when the Worktree is locked (`git worktree lock`), so
-	// Laneway won't Remove it however merged and clean it is; LockReason
+	// Barn won't Remove it however merged and clean it is; LockReason
 	// is the reason given, if any.
 	Locked     bool   `json:"locked,omitempty"`
 	LockReason string `json:"lockReason,omitempty"`
@@ -234,7 +234,7 @@ type DeclaredProcess struct {
 // Worktree run states: whether a Worktree's Processes run.
 const (
 	// WorktreeStopped: nothing has started it, its last start failed, or
-	// `lane down` stopped it.
+	// `barn down` stopped it.
 	WorktreeStopped  = "stopped"
 	WorktreeStarting = "starting"
 	WorktreeRunning  = "running"
@@ -418,7 +418,7 @@ type RemoveAllResponse struct {
 // Worktree went. When it was refused, Error says why, as POST
 // /v1/worktree/remove's error would (such as CodeWorktreeChanged or
 // CodeWorktreeLocked), and the RemoveResponse fields still describe the
-// Worktree as it is now when Laneway got that far.
+// Worktree as it is now when Barn got that far.
 type RemoveResult struct {
 	RemoveResponse
 	Error *Error `json:"error,omitempty"`
@@ -434,7 +434,7 @@ type LinkRequest struct {
 	// Dir is an absolute path anywhere inside the repository to Link,
 	// including inside one of its linked worktrees.
 	Dir string `json:"dir"`
-	// Name overrides the Project name from laneway.toml or the directory name.
+	// Name overrides the Project name from barn.toml or the directory name.
 	Name string `json:"name,omitempty"`
 	// Preview asks what Linking would do to the Worktrees' env files
 	// (LinkResponse.EnvPatch) without Linking or changing anything, so it
@@ -457,19 +457,19 @@ type LinkResponse struct {
 	// Patch can't be worked out without them).
 	Fetched []Plugin `json:"fetched,omitempty"`
 	// Warnings are problems that didn't stop Linking, such as a Catalog
-	// Laneway refused.
+	// Barn refused.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
 // EnvFilePatch is how the Env Patch changes one Worktree's env file. Only the
-// keys Laneway owns ever change.
+// keys Barn owns ever change.
 type EnvFilePatch struct {
 	Worktree Worktree `json:"worktree"`
 	// Path is the env file, such as <worktree>/.env.
 	Path string `json:"path"`
 	// Create is true when the file doesn't exist yet. It is created as a
 	// copy of CopyFrom (the main Worktree's .env, or .env.example), or with
-	// only Laneway's keys when CopyFrom is empty.
+	// only Barn's keys when CopyFrom is empty.
 	Create   bool   `json:"create,omitempty"`
 	CopyFrom string `json:"copyFrom,omitempty"`
 	// Backup is where the original is copied before its first patch.
@@ -477,7 +477,7 @@ type EnvFilePatch struct {
 	Changes []EnvChange `json:"changes"`
 }
 
-// EnvChange is one key Laneway owns changing value.
+// EnvChange is one key Barn owns changing value.
 type EnvChange struct {
 	Key string `json:"key"`
 	// Old is "" when Added.
@@ -504,7 +504,7 @@ type WorktreeInfo struct {
 	Database *Database `json:"database,omitempty"`
 	// ExportEnv is true when the Project's stack reads its settings from
 	// the environment rather than its .env (such as Rails without the
-	// dotenv gem), so `lane exec` exports the Worktree's .env into the
+	// dotenv gem), so `barn exec` exports the Worktree's .env into the
 	// command's.
 	ExportEnv bool `json:"exportEnv,omitempty"`
 }
@@ -552,11 +552,11 @@ type DaemonInfo struct {
 	PID int `json:"pid"`
 	// ProxyAddr is the address the HTTPS proxy is listening on.
 	ProxyAddr string `json:"proxyAddr"`
-	// RootDomain is the Root Domain every Laneway name is under, such as
-	// "localhost" or "lw.example.com".
+	// RootDomain is the Root Domain every Barn name is under, such as
+	// "localhost" or "barn.example.com".
 	RootDomain string `json:"rootDomain"`
 	// CAPage is the plain-HTTP URL of the page another device installs
-	// Laneway's root CA from: http://laneway.<Root Domain>/ca.
+	// Barn's root CA from: http://barn.<Root Domain>/ca.
 	CAPage string `json:"caPage"`
 	// HTTPAddr is the address plain HTTP is redirected to HTTPS from; ""
 	// if the daemon couldn't bind it.
@@ -569,13 +569,13 @@ type DaemonInfo struct {
 	// on stay as they were.
 	ListenError string `json:"listenError,omitempty"`
 	// Dashboard is the Dashboard's URL, such as
-	// "https://laneway.lw.example.com/".
+	// "https://barn.barn.example.com/".
 	Dashboard string `json:"dashboard"`
 }
 
 // RootDomainRequest is the body of POST /v1/root-domain.
 type RootDomainRequest struct {
-	// RootDomain is the new Root Domain, such as "lw.example.com", or
+	// RootDomain is the new Root Domain, such as "barn.example.com", or
 	// "localhost".
 	RootDomain string `json:"rootDomain"`
 }
@@ -617,7 +617,7 @@ type ListenAddress struct {
 	// Listening is true while the HTTPS proxy listens on IP.
 	Listening bool `json:"listening"`
 	// Error says why it isn't listening, or, while Listening, why plain
-	// HTTP isn't redirected there. Laneway keeps trying.
+	// HTTP isn't redirected there. Barn keeps trying.
 	Error string `json:"error,omitempty"`
 }
 
@@ -639,11 +639,11 @@ const (
 	CodeAliasTaken     = "alias_taken"
 	CodeUnknownAlias   = "unknown_alias"
 	CodeInternal       = "internal"
-	// CodeStartFailed: `lane up` or `restart` started the Worktree, but its
+	// CodeStartFailed: `barn up` or `restart` started the Worktree, but its
 	// Primary Process exited or never accepted connections.
 	CodeStartFailed = "start_failed"
 
-	// CodeInvalidConfig: laneway.toml or laneway.local.toml can't be used.
+	// CodeInvalidConfig: barn.toml or barn.local.toml can't be used.
 	// The message names the file and the key.
 	CodeInvalidConfig = "invalid_config"
 
@@ -708,7 +708,7 @@ type Service struct {
 	// State is "stopped", "starting", "running" or "idle" (stopped after
 	// its idle timeout; the next connection starts it).
 	State string `json:"state"`
-	// Error says why the Service can't be used (Laneway can't listen on
+	// Error says why the Service can't be used (Barn can't listen on
 	// its port, or its last start failed).
 	Error string `json:"error,omitempty"`
 	// PluginItems are what the Plugin that adds the Service's Engine shows
@@ -716,7 +716,7 @@ type Service struct {
 	PluginItems
 }
 
-// ServiceList is every Service Laneway serves, sorted by name.
+// ServiceList is every Service Barn serves, sorted by name.
 type ServiceList struct {
 	Services []Service `json:"services"`
 }
@@ -729,7 +729,7 @@ type ServiceRequest struct {
 }
 
 // Orphan is a database left behind by a removed Worktree or an unlinked
-// Project. It is kept for a grace period (24 hours), then dropped; `lane
+// Project. It is kept for a grace period (24 hours), then dropped; `barn
 // gc` drops it at once.
 type Orphan struct {
 	// Name is the database's name in its Service, or the Bucket's (on
@@ -745,7 +745,7 @@ type Orphan struct {
 	// Kind is what it was to its Worktree.
 	Kind OrphanKind `json:"kind"`
 	// Since is when it became an Orphan and Expires when it is dropped.
-	// Both are unset for a parallel test copy `lane gc` found that was
+	// Both are unset for a parallel test copy `barn gc` found that was
 	// never recorded as an Orphan.
 	Since   time.Time `json:"since,omitzero"`
 	Expires time.Time `json:"expires,omitzero"`
@@ -804,7 +804,7 @@ func LockedError(name, reason string) *Error {
 	if reason != "" {
 		msg += ": " + reason
 	}
-	return &Error{Code: CodeWorktreeLocked, Message: msg + "; if whatever locked it is done with it, `lane worktree remove --unlock` unlocks and Removes it"}
+	return &Error{Code: CodeWorktreeLocked, Message: msg + "; if whatever locked it is done with it, `barn worktree remove --unlock` unlocks and Removes it"}
 }
 
 type GCResponse struct {
@@ -840,12 +840,12 @@ type Plugin struct {
 	Recipes []PluginRecipe `json:"recipes"`
 	// Integrations are the Integrations it adds.
 	Integrations []PluginIntegration `json:"integrations"`
-	// Commands are the commands it adds, run as `lane <plugin> <command>`.
+	// Commands are the commands it adds, run as `barn <plugin> <command>`.
 	Commands []PluginCommand `json:"commands"`
 	// Engines are the Engines it adds.
 	Engines []PluginEngine `json:"engines"`
 	// Generators are the names of the Generators it adds, run with
-	// `lane generate <plugin>`.
+	// `barn generate <plugin>`.
 	Generators []string `json:"generators"`
 	// Hooks are the lifecycle events it hooks, such as "ready", in
 	// lifecycle order.
@@ -855,10 +855,10 @@ type Plugin struct {
 	Effects []PluginEffect `json:"effects"`
 	// HTTPHosts are the hosts its http effects may reach.
 	HTTPHosts []string `json:"httpHosts"`
-	// Global is true for a machine-wide Plugin (`lane plugin add
+	// Global is true for a machine-wide Plugin (`barn plugin add
 	// --global`), which only personal config turns on.
 	Global bool `json:"global,omitempty"`
-	// Update is the release `lane plugin update` would update it to, if
+	// Update is the release `barn plugin update` would update it to, if
 	// there is a newer one that version pins allow: in the Catalog, or for
 	// a Plugin added by hand, at its source.
 	Update *PluginUpdate `json:"update,omitempty"`
@@ -913,15 +913,15 @@ type PluginList struct {
 // FetchPluginsRequest is the body of POST /v1/plugins/fetch: install from
 // the Catalog, without Linking anything, the Catalog Plugins the Project in
 // Dir needs and doesn't have yet, as Linking it would, or with Name, the
-// Catalog Plugin of that name (for `lane generate`), unless it is installed.
+// Catalog Plugin of that name (for `barn generate`), unless it is installed.
 type FetchPluginsRequest struct {
 	// Dir is a directory in the Project, which must be absolute: its
 	// config's version pins apply.
 	Dir  string `json:"dir"`
 	Name string `json:"name,omitempty"`
-	// Command is the command asking, such as `lane doctor`: what Laneway
-	// couldn't fetch says to run it again once Laneway can reach the
-	// Catalog. "" is `lane link`.
+	// Command is the command asking, such as `barn doctor`: what Barn
+	// couldn't fetch says to run it again once Barn can reach the
+	// Catalog. "" is `barn link`.
 	Command string `json:"command,omitempty"`
 }
 
@@ -929,7 +929,7 @@ type FetchPluginsRequest struct {
 type FetchPluginsResponse struct {
 	// Fetched are the Plugins installed from the Catalog.
 	Fetched []Plugin `json:"fetched,omitempty"`
-	// Warnings are problems that didn't stop it, such as a Catalog Laneway
+	// Warnings are problems that didn't stop it, such as a Catalog Barn
 	// refused.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -945,7 +945,7 @@ type AddPluginRequest struct {
 	// developer can confirm what it may do first.
 	Preview bool `json:"preview,omitempty"`
 	// Global adds it as a machine-wide Plugin, which only the global
-	// config or a Project's laneway.local.toml turns on.
+	// config or a Project's barn.local.toml turns on.
 	Global bool `json:"global,omitempty"`
 	// Digest, required unless previewing, is the Digest of the preview the
 	// developer confirmed: if the source has anything else now, such as a
@@ -1027,7 +1027,7 @@ type PluginCommandRequest struct {
 type PluginCommandResult struct {
 	// Effects are the effects applied, in order, with what each did.
 	Effects []AppliedEffect `json:"effects"`
-	// Warnings are the command's warnings, and the effects Laneway refused
+	// Warnings are the command's warnings, and the effects Barn refused
 	// and why.
 	Warnings []string `json:"warnings"`
 	// Error, if set, is why the command failed: its module failed, or an
@@ -1035,7 +1035,7 @@ type PluginCommandResult struct {
 	Error string `json:"error,omitempty"`
 }
 
-// AppliedEffect is an effect a Plugin's command returned that Laneway
+// AppliedEffect is an effect a Plugin's command returned that Barn
 // applied.
 type AppliedEffect struct {
 	Kind string `json:"kind"`

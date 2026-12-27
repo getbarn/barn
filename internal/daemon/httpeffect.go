@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
 // httpEffectTimeout is how long an http effect's request may take, response
@@ -18,7 +18,7 @@ import (
 const httpEffectTimeout = 10 * time.Second
 
 // httpEffect sends an http effect's request for t's Plugin (ADR-0007): the
-// Plugin's module has no sockets, so Laneway makes the request, only to a
+// Plugin's module has no sockets, so Barn makes the request, only to a
 // host its manifest lists (checked with the effect, and again for every
 // redirect). A response other than 2xx fails the effect.
 func (d *Daemon) httpEffect(ctx context.Context, t *effectTarget, r *plugin.HTTPRequest) error {
@@ -33,7 +33,7 @@ func (d *Daemon) httpEffect(ctx context.Context, t *effectTarget, r *plugin.HTTP
 		req.Header.Set(k, v)
 	}
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", "Laneway (Plugin "+t.plugin.Name+")")
+		req.Header.Set("User-Agent", "Barn (Plugin "+t.plugin.Name+")")
 	}
 	client := &http.Client{CheckRedirect: func(next *http.Request, _ []*http.Request) error {
 		if !t.plugin.AllowsURL(next.URL) {

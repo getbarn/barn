@@ -9,16 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-func TestFilesInTheStaticDirAreServedByLanewayAndEverythingElseByTheProcess(t *testing.T) {
+func TestFilesInTheStaticDirAreServedByBarnAndEverythingElseByTheProcess(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	server := testkit.TestServer(t)
 	repo := gitfixture.New(t, "static-files").
-		WriteFile("laneway.toml", fmt.Sprintf("[processes.web]\ncommand = %q\nprimary = true\nstatic_dir = \"public\"\n",
+		WriteFile("barn.toml", fmt.Sprintf("[processes.web]\ncommand = %q\nprimary = true\nstatic_dir = \"public\"\n",
 			server+" --name web")).
 		WriteFile("public/css/app.css", "body { color: teal }\n").
 		WriteFile("public/index.php", "<?php // the front controller\n").

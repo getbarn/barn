@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 func TestLinkRegistersProjectNamedAfterDirectory(t *testing.T) {
@@ -34,12 +34,12 @@ func assertContains(t *testing.T, got, want string) {
 	}
 }
 
-func TestLinkUsesNameFromLanewayToml(t *testing.T) {
+func TestLinkUsesNameFromBarnToml(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "shop-checkout").
-		WriteFile("laneway.toml", "name = \"shop\"\n").
-		Commit("add laneway.toml")
+		WriteFile("barn.toml", "name = \"shop\"\n").
+		Commit("add barn.toml")
 
 	res := d.MustRunCLI(repo.Dir, "link")
 	assertContains(t, res.Stdout, `Linked Project "shop"`)

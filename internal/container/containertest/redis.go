@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/container"
+	"github.com/getbarn/barn/internal/container"
 )
 
 // Redis is a Server speaking a little of Redis's protocol: AUTH, PING, ECHO,

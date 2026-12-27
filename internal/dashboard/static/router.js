@@ -61,7 +61,7 @@ export function createRouter(pages, el, scoped, dash) {
     const route = { page: page.id, path: url.pathname, params: found?.params ?? {}, query: url.searchParams };
     router.route = route;
     const title = typeof page.title === "function" ? page.title(route) : page.title;
-    document.title = title ? `${title} · Laneway` : "Laneway";
+    document.title = title ? `${title} · Barn` : "Barn";
     const container = h("div", { class: "page", "data-page": page.id });
     el.replaceChildren(container);
     dash.report("");

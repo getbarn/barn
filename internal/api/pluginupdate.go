@@ -2,7 +2,7 @@ package api
 
 // PluginUpdate is a newer release of an installed Catalog Plugin: the
 // latest the Catalog lists that every version pin in a Linked Project's
-// laneway.toml allows.
+// barn.toml allows.
 type PluginUpdate struct {
 	Name string `json:"name"`
 	// From is the installed version, To the release's.
@@ -37,14 +37,14 @@ type UpdatePluginsRequest struct {
 type UpdatePluginsResponse struct {
 	Updates []PluginUpdate `json:"updates"`
 	// OutOfDate are the files Generators of an updated Plugin wrote that
-	// they would now write differently. Laneway never rewrites them
+	// they would now write differently. Barn never rewrites them
 	// itself.
 	OutOfDate []OutOfDateFile `json:"outOfDate,omitempty"`
 	// Warnings are problems that didn't stop the update.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// OutOfDateFile is a file in a Worktree that `lane generate <plugin>` would
+// OutOfDateFile is a file in a Worktree that `barn generate <plugin>` would
 // now change.
 type OutOfDateFile struct {
 	Plugin string `json:"plugin"`

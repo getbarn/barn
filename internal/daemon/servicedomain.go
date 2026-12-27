@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/engine"
 )
 
 // Service Domains are Domains under the Dashboard's, <label>.<Dashboard
-// Domain>, at which an Engine's manifest asks Laneway to serve one of its
+// Domain>, at which an Engine's manifest asks Barn to serve one of its
 // container ports (engine.ServiceDomain), such as Mailpit's inbox at
-// https://mail.laneway.localhost: router.Upstream forwards a request to the
+// https://mail.barn.localhost: router.Upstream forwards a request to the
 // port of the Engine's Service, starting the Service first, and every
 // request (a WebSocket for its whole life) keeps the Service from going
 // Idle. A Project can't be served at one: it is under the Dashboard's

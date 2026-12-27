@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
 // removePlugin removes the installed Plugin called name, unless a Linked
@@ -17,7 +17,7 @@ func (d *Daemon) removePlugin(ctx context.Context, name string) (api.RemovePlugi
 	p, ok := d.plugins.Plugin(name)
 	if !ok {
 		return api.RemovePluginResponse{}, &api.Error{Code: api.CodeUnknownPlugin,
-			Message: fmt.Sprintf("no Plugin named %s is installed; `lane plugin list` lists them", name)}
+			Message: fmt.Sprintf("no Plugin named %s is installed; `barn plugin list` lists them", name)}
 	}
 	if users := d.pluginUsers(p); len(users) > 0 {
 		return api.RemovePluginResponse{}, &api.Error{Code: api.CodePluginInUse,

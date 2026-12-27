@@ -2,7 +2,7 @@ package catalog
 
 import "testing"
 
-func TestTheSnapshotBuiltIntoLanewayIsSignedWithItsKey(t *testing.T) {
+func TestTheSnapshotBuiltIntoBarnIsSignedWithItsKey(t *testing.T) {
 	data, sig := builtInSnapshot()
 	if data == nil {
 		t.Skip("no Catalog snapshot yet: run `go generate ./internal/catalog` once the first signed Catalog is published")

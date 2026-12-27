@@ -8,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Plugin updates through Seam 1: Catalog Plugins stay at the version first
-// installed until `lane plugin update`, which moves them to the latest
-// release that every pin in a Linked Project's laneway.toml allows.
+// installed until `barn plugin update`, which moves them to the latest
+// release that every pin in a Linked Project's barn.toml allows.
 
 func TestACatalogPluginStaysAtItsVersionUntilPluginUpdate(t *testing.T) {
 	t.Parallel()
@@ -92,7 +92,7 @@ func TestYesSkipsConfirmingAnUpdatesNewCapabilities(t *testing.T) {
 	assertLineWith(t, d.MustRunCLI(d.Home, "plugin", "list").Stdout, "hooked", "2.0.0", "Catalog")
 }
 
-func TestAVersionPinnedInLanewayTomlIsRespectedWhenFetchingAndUpdating(t *testing.T) {
+func TestAVersionPinnedInBarnTomlIsRespectedWhenFetchingAndUpdating(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(kvRelease(t, "1.0.0", 1))
@@ -144,14 +144,14 @@ func TestAPinNoReleaseSatisfiesLeavesThePluginAsItIsWithAWarning(t *testing.T) {
 	assertContains(t, res.Stdout, "Every Plugin from the Catalog is up to date.")
 	assertContains(t, res.Stderr, "no release of Plugin kv is allowed by every pin")
 	assertContains(t, res.Stderr, `"1" in `)
-	assertContains(t, res.Stderr, `"2" in `+repo.Dir+"/laneway.toml")
+	assertContains(t, res.Stderr, `"2" in `+repo.Dir+"/barn.toml")
 	assertLineWith(t, d.MustRunCLI(d.Home, "plugin", "list").Stdout, "kv", "1.0.0", "Catalog")
 }
 
 func TestAPinThatIsntAVersionRangeIsAConfigError(t *testing.T) {
 	t.Parallel()
 	d := catalogDaemon(t, testkit.NewCatalog(t))
-	repo := gitfixture.New(t, "bad-pin").WriteFile("laneway.toml", "[plugin_versions]\nkv = \"one point oh\"\n").Commit("bad pin")
+	repo := gitfixture.New(t, "bad-pin").WriteFile("barn.toml", "[plugin_versions]\nkv = \"one point oh\"\n").Commit("bad pin")
 
 	res := d.RunCLI(repo.Dir, "link", "--yes")
 
@@ -169,17 +169,17 @@ func TestStatusAndTheDashboardAPIShowAvailablePluginUpdates(t *testing.T) {
 	cat.Publish(kvRelease(t, "1.0.0", 1))
 	d := catalogDaemon(t, cat, testkit.WithClock(clk), func(c *daemon.Config) { c.DashboardDomain = "dash-updates.localhost" })
 	d.MustRunCLI(serviceProject(t, "kv-status", `kv = "1"`, "[plugin_versions]\nkv = \"1\"\n").Dir, "link", "--yes")
-	if out := d.MustRunCLI(d.Home, "status").Stdout; strings.Contains(out, "lane plugin update") {
+	if out := d.MustRunCLI(d.Home, "status").Stdout; strings.Contains(out, "barn plugin update") {
 		t.Fatalf("status shows an update before there is one:\n%s", out)
 	}
 	cat.Publish(kvRelease(t, "1.1.0", 1))
 	cat.Publish(kvRelease(t, "2.0.0", 1))
-	// Laneway checks the Catalog for updates at most once an hour.
+	// Barn checks the Catalog for updates at most once an hour.
 	clk.Advance(time.Hour)
 
 	out := d.MustRunCLI(d.Home, "status").Stdout
 
-	assertContains(t, out, "Plugin updates are available; run `lane plugin update`:")
+	assertContains(t, out, "Plugin updates are available; run `barn plugin update`:")
 	assertLineWith(t, out, "kv", "1.0.0", "→", "1.1.0")
 	if strings.Contains(out, "2.0.0") {
 		t.Errorf("status offers an update the pin doesn't allow:\n%s", out)
@@ -199,7 +199,7 @@ func TestStatusAndTheDashboardAPIShowAvailablePluginUpdates(t *testing.T) {
 
 	d.MustRunCLI(d.Home, "plugin", "update", "--yes")
 
-	if out := d.MustRunCLI(d.Home, "status").Stdout; strings.Contains(out, "lane plugin update") {
+	if out := d.MustRunCLI(d.Home, "status").Stdout; strings.Contains(out, "barn plugin update") {
 		t.Fatalf("status still shows an update after updating:\n%s", out)
 	}
 }
@@ -221,13 +221,13 @@ func generatorRelease(t *testing.T, version, generator string) string {
 func generatorProject(t *testing.T, name string) *gitfixture.Repo {
 	t.Helper()
 	return gitfixture.New(t, name).
-		WriteFile("laneway.toml", "[services]\nkv = \"1\"\n").
-		WriteFile("blocks.json", `[{"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use lane exec.\n"}}]`).
-		WriteFile("next.json", `[{"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use lane exec and lane logs.\n"}}]`).
+		WriteFile("barn.toml", "[services]\nkv = \"1\"\n").
+		WriteFile("blocks.json", `[{"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use barn exec.\n"}}]`).
+		WriteFile("next.json", `[{"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use barn exec and barn logs.\n"}}]`).
 		Commit("generated notes")
 }
 
-func TestAfterAnUpdateLanewayReportsOutOfDateGeneratedFilesAndLeavesThemAlone(t *testing.T) {
+func TestAfterAnUpdateBarnReportsOutOfDateGeneratedFilesAndLeavesThemAlone(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(generatorRelease(t, "1.0.0", "blocks"))
@@ -245,8 +245,8 @@ func TestAfterAnUpdateLanewayReportsOutOfDateGeneratedFilesAndLeavesThemAlone(t 
 	out := d.MustRunCLI(d.Home, "plugin", "update").Stdout
 
 	assertContains(t, out, "Updated Plugin blocks 1.0.0 → 1.1.0")
-	assertContains(t, out, "Generated files are out of date; Laneway doesn't change them itself.")
-	assertContains(t, out, "In "+generated.Dir+", run `lane generate blocks` to update NOTES.md")
+	assertContains(t, out, "Generated files are out of date; Barn doesn't change them itself.")
+	assertContains(t, out, "In "+generated.Dir+", run `barn generate blocks` to update NOTES.md")
 	if strings.Contains(out, never.Dir) {
 		t.Errorf("the update reports files the Generator never wrote:\n%s", out)
 	}
@@ -255,7 +255,7 @@ func TestAfterAnUpdateLanewayReportsOutOfDateGeneratedFilesAndLeavesThemAlone(t 
 	again := d.MustRunCLI(generated.Dir, "generate", "blocks")
 
 	assertContains(t, again.Stdout, "Updated NOTES.md")
-	assertContains(t, readFile(t, generated.Dir+"/NOTES.md"), "Use lane exec and lane logs.")
+	assertContains(t, readFile(t, generated.Dir+"/NOTES.md"), "Use barn exec and barn logs.")
 }
 
 func TestAPluginAddedByHandIsUpdatedFromWhereItWasAddedNotFromTheCatalog(t *testing.T) {
@@ -282,14 +282,14 @@ func TestAPluginAddedByHandIsUpdatedFromWhereItWasAddedNotFromTheCatalog(t *test
 	assertLineWith(t, d.MustRunCLI(d.Home, "plugin", "list").Stdout, "kv", "0.1.0", local)
 }
 
-func TestAVersionPinnedInLanewayTomlHoldsBackAPluginAddedByHand(t *testing.T) {
+func TestAVersionPinnedInBarnTomlHoldsBackAPluginAddedByHand(t *testing.T) {
 	t.Parallel()
 	gh := testkit.NewGitHub(t)
 	gh.Release(t, "acme/procfile", "v0.1.0", testkit.Plugin(t, "procfile"))
 	d := testkit.StartDaemon(t, gh.Option())
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", "github.com/acme/procfile")
 	repo := procfileRepo(t, "procfile-pinned", "web: sleep 60\n").
-		WriteFile("laneway.toml", "[plugin_versions]\nprocfile = \"~0.1\"\n").
+		WriteFile("barn.toml", "[plugin_versions]\nprocfile = \"~0.1\"\n").
 		Commit("pin procfile")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	gh.Release(t, "acme/procfile", "v0.2.0", procfileRelease(t, "0.2.0"))
@@ -321,7 +321,7 @@ func TestUpdatingAGeneratorPluginAddedByHandReportsOutOfDateGeneratedFiles(t *te
 	out := d.MustRunCLI(d.Home, "plugin", "update", "--yes", "blocks").Stdout
 
 	assertContains(t, out, "Updated Plugin blocks 1.0.0 → 1.1.0")
-	assertContains(t, out, "In "+generated.Dir+", run `lane generate blocks` to update NOTES.md")
+	assertContains(t, out, "In "+generated.Dir+", run `barn generate blocks` to update NOTES.md")
 	assertFile(t, generated.Dir+"/NOTES.md", notes)
 }
 
@@ -335,6 +335,6 @@ func TestStatusShowsAnUpdateToAPluginAddedByHand(t *testing.T) {
 
 	out := d.MustRunCLI(d.Home, "status").Stdout
 
-	assertContains(t, out, "Plugin updates are available; run `lane plugin update`:")
+	assertContains(t, out, "Plugin updates are available; run `barn plugin update`:")
 	assertLineWith(t, out, "procfile", "0.1.0", "→", "0.2.0")
 }

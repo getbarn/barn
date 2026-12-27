@@ -11,16 +11,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/activity"
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/proxy"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
-	"github.com/lanewayhq/laneway/internal/supervisor"
+	"github.com/getbarn/barn/internal/activity"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/proxy"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/supervisor"
 )
 
 // StartTimeout is how long the Primary Process gets to accept connections
@@ -47,7 +47,7 @@ type served struct {
 	// Worktree is Idle.
 	activity *activity.Tracker
 	// lifecycle serialises changes to which Processes run (starts and
-	// going Idle) and Laneway's writes to the Worktree's .env, so setup's
+	// going Idle) and Barn's writes to the Worktree's .env, so setup's
 	// env step never writes it while a start or a moved Primary Domain
 	// does.
 	lifecycle sync.Mutex
@@ -208,11 +208,11 @@ func (d *Daemon) specs(s *served, cfg worktreeConfig, procs []recipe.Process) []
 		command, err := d.withViteConfig(s, proc)
 		if err != nil {
 			d.log.Error("writing the Vite config", "project", s.project, "process", proc.Name, "err", err)
-			command = "echo " + shellQuote("laneway: could not write the Vite config: "+err.Error()) + " >&2; exit 1"
+			command = "echo " + shellQuote("barn: could not write the Vite config: "+err.Error()) + " >&2; exit 1"
 		}
 		if command, err = d.withPHPIniDir(command); err != nil {
 			d.log.Error("writing the PHP ini", "project", s.project, "process", proc.Name, "err", err)
-			command = "echo " + shellQuote("laneway: could not write the PHP ini: "+err.Error()) + " >&2; exit 1"
+			command = "echo " + shellQuote("barn: could not write the PHP ini: "+err.Error()) + " >&2; exit 1"
 		}
 		specs = append(specs, supervisor.Spec{
 			Name:    proc.Name,
@@ -288,7 +288,7 @@ func (d *Daemon) starting(s *served) *startAttempt {
 		d.startsMu.Lock()
 		defer d.startsMu.Unlock()
 		if d.shuttingDown {
-			st.err = errors.New("the Laneway daemon is shutting down")
+			st.err = errors.New("the Barn daemon is shutting down")
 			close(st.done)
 			return st
 		}
@@ -312,7 +312,7 @@ func (d *Daemon) starting(s *served) *startAttempt {
 // and the lazy and manual ones in st.
 func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 	// Setup can take minutes: wait for it before taking the lifecycle
-	// lock, so `lane down` doesn't wait for it too.
+	// lock, so `barn down` doesn't wait for it too.
 	if err := d.waitForReady(s); err != nil {
 		return "", err
 	}
@@ -538,10 +538,10 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		manual := st.manual[process]
 		s.mu.Unlock()
 		if manual {
-			return "", fmt.Errorf("Process %q of Project %q isn't running; it is manual, so start it with `lane up %s`",
+			return "", fmt.Errorf("Process %q of Project %q isn't running; it is manual, so start it with `barn up %s`",
 				process, s.project, process)
 		}
-		// `lane down <process>` stopped it: start it again, as after
+		// `barn down <process>` stopped it: start it again, as after
 		// Idle.
 		s.mu.Lock()
 		if s.start == st {

@@ -1,5 +1,5 @@
 // Package platformtest provides a fake platform.Platform that records what
-// Laneway asked of the machine instead of doing it.
+// Barn asked of the machine instead of doing it.
 package platformtest
 
 import (
@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/platform"
+	"github.com/getbarn/barn/internal/platform"
 )
 
 // The names of the Fake's trust stores.
@@ -51,7 +51,7 @@ type Fake struct {
 // New returns a Fake for a plain Linux machine where nothing is set up yet.
 func New() *Fake {
 	return &Fake{
-		service:     platform.ServiceStatus{Unit: "laneway.service"},
+		service:     platform.ServiceStatus{Unit: "barn.service"},
 		ports:       platform.PortPermission{Detail: "net.ipv4.ip_unprivileged_port_start is 1024"},
 		trusted:     map[string]map[[32]byte]bool{},
 		holders:     map[int][]platform.Holder{},
@@ -78,8 +78,8 @@ func (f *Fake) SetNoTailscale(reason string) {
 }
 
 // SetHost makes name resolve to ips; with none, name doesn't resolve. A
-// name such as "*.lw.example.test" is a wildcard record: it answers for
-// every name under lw.example.test that has no record of its own.
+// name such as "*.barn.example.test" is a wildcard record: it answers for
+// every name under barn.example.test that has no record of its own.
 func (f *Fake) SetHost(name string, ips ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -187,7 +187,7 @@ func (f *Fake) InstallService(_ context.Context, exe string) (string, error) {
 	if hook != nil {
 		hook()
 	}
-	return "installed and started laneway.service", nil
+	return "installed and started barn.service", nil
 }
 
 func (f *Fake) ServiceStatus(context.Context) (platform.ServiceStatus, error) {
@@ -294,7 +294,7 @@ type store struct {
 
 func (s store) Name() string { return s.name }
 
-func (s store) Prompt() string { return fmt.Sprintf("(fake) adding Laneway's CA to the %s", s.name) }
+func (s store) Prompt() string { return fmt.Sprintf("(fake) adding Barn's CA to the %s", s.name) }
 
 func (s store) Trusted(ctx context.Context, ca *x509.Certificate) (bool, error) {
 	s.f.mu.Lock()

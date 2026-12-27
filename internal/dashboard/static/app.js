@@ -209,7 +209,7 @@ for (const name of ["projects", "services", "orphans", "daemon"]) {
   events.addEventListener(name, (e) => publish(name, JSON.parse(e.data)));
 }
 
-// When the Root Domain changes, the Dashboard moves to laneway.<Root
+// When the Root Domain changes, the Dashboard moves to barn.<Root
 // Domain>, and the name this page was opened at stops being served: say
 // where it is now.
 const moved = document.getElementById("moved");

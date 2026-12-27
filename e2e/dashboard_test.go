@@ -14,23 +14,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Every daemon in this test binary serves a Dashboard, and Caddy's
 // certificate cache is shared by name (see "Serving Domains in tests"), so
-// only TestTheDashboardIsServedAtLanewayLocalhost uses the default Domain,
+// only TestTheDashboardIsServedAtBarnLocalhost uses the default Domain,
 // under a custom Root Domain too; the other tests give theirs a unique one
 // with dashboardDaemon.
 
-func TestTheDashboardIsServedAtLanewayLocalhost(t *testing.T) {
+func TestTheDashboardIsServedAtBarnLocalhost(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 
-	page := d.Navigate("https://laneway.localhost/")
+	page := d.Navigate("https://barn.localhost/")
 
 	if page.StatusCode != http.StatusOK {
 		t.Fatalf("status %d, want 200:\n%s", page.StatusCode, page.Body)
@@ -38,16 +38,16 @@ func TestTheDashboardIsServedAtLanewayLocalhost(t *testing.T) {
 	if ct := page.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("Content-Type %q, want HTML", ct)
 	}
-	if !strings.Contains(page.Body, "<title>Laneway</title>") {
+	if !strings.Contains(page.Body, "<title>Barn</title>") {
 		t.Fatalf("not the Dashboard:\n%s", page.Body)
 	}
 
-	// Under a custom Root Domain, laneway.localhost names the Dashboard's
+	// Under a custom Root Domain, barn.localhost names the Dashboard's
 	// new URL instead, until the Root Domain is localhost again.
 	d.SetRootDomain("rd-dash-moved.example.test")
-	assertMovedPage(t, d, "https://laneway.localhost/", "https://laneway.rd-dash-moved.example.test/")
+	assertMovedPage(t, d, "https://barn.localhost/", "https://barn.rd-dash-moved.example.test/")
 	d.SetRootDomain("localhost")
-	if page := d.Navigate("https://laneway.localhost/"); !strings.Contains(page.Body, "<title>Laneway</title>") {
+	if page := d.Navigate("https://barn.localhost/"); !strings.Contains(page.Body, "<title>Barn</title>") {
 		t.Fatalf("with the Root Domain back to localhost, status %d, want the Dashboard:\n%s", page.StatusCode, page.Body)
 	}
 }
@@ -433,7 +433,7 @@ func TestEveryDashboardPageHasItsOwnURL(t *testing.T) {
 		if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 			t.Errorf("%s: Content-Type %q, want HTML", page, ct)
 		}
-		if !strings.Contains(res.Body, "<title>Laneway</title>") {
+		if !strings.Contains(res.Body, "<title>Barn</title>") {
 			t.Errorf("%s: not the Dashboard:\n%s", page, res.Body)
 		}
 		if got := res.Header.Get("X-Frame-Options"); got != "DENY" {
@@ -518,7 +518,7 @@ func logStream(t *testing.T, d *testkit.Daemon, url string) <-chan api.LogLine {
 
 // waitForLogLines reads lines until every one of want ("<process> | <text>")
 // has arrived, in any order (the output of several Processes is in the order
-// Laneway read it), failing the test if they don't within a few seconds.
+// Barn read it), failing the test if they don't within a few seconds.
 func waitForLogLines(t *testing.T, lines <-chan api.LogLine, want ...string) {
 	t.Helper()
 	missing := map[string]bool{}
@@ -558,7 +558,7 @@ func logsProject(t *testing.T, name string) *gitfixture.Repo {
 	t.Helper()
 	server := testkit.TestServer(t)
 	return gitfixture.New(t, name).
-		WriteFile("laneway.toml", "[processes.web]\nprimary = true\ncommand = \"echo web started; exec "+server+"\"\n"+
+		WriteFile("barn.toml", "[processes.web]\nprimary = true\ncommand = \"echo web started; exec "+server+"\"\n"+
 			"[processes.worker]\ncommand = \"echo worker ready; while [ ! -e go ]; do sleep 0.01; done; echo worker went; exec sleep 600\"\n").
 		Commit("declare web and worker")
 }

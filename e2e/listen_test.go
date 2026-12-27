@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // extraAddr is the extra address tests listen on: another loopback address,
@@ -85,9 +85,9 @@ func TestTailscaleIsListenedOnOnceItHasAnAddress(t *testing.T) {
 		t.Fatalf("tailscale with no address: %+v, want it not listening, saying why", st)
 	}
 
-	// Tailscale comes up after Laneway: no restart.
+	// Tailscale comes up after Barn: no restart.
 	d.Platform.SetTailscaleIPv4(extraAddr)
-	testkit.WaitUntil(t, 5*time.Second, "Laneway to listen on Tailscale's address", func() bool {
+	testkit.WaitUntil(t, 5*time.Second, "Barn to listen on Tailscale's address", func() bool {
 		return listenStatus(t, d, "tailscale").Listening
 	})
 	if got := getServerAt(t, d, extraAddr, "https://listen-tailscale.localhost/"); got.Name != "web@listen-tailscale" {
@@ -110,7 +110,7 @@ func TestWhenTailscalesAddressChangesTheOldOneIsNoLongerListenedOn(t *testing.T)
 
 	const moved = "127.0.0.3"
 	d.Platform.SetTailscaleIPv4(moved)
-	testkit.WaitUntil(t, 5*time.Second, "Laneway to follow Tailscale's address", func() bool {
+	testkit.WaitUntil(t, 5*time.Second, "Barn to follow Tailscale's address", func() bool {
 		st := listenStatus(t, d, "tailscale")
 		return st.IP == moved && st.Listening
 	})

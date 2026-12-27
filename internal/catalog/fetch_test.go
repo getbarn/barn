@@ -156,7 +156,7 @@ func TestAReleaseIsFetchedWhenAnAttemptAtItHangs(t *testing.T) {
 	archive, r := testRelease(t)
 	s := server(t, func(n int, w http.ResponseWriter, req *http.Request) {
 		if n == 1 {
-			<-req.Context().Done() // until Laneway gives up on it
+			<-req.Context().Done() // until Barn gives up on it
 			return
 		}
 		w.Write(archive)
@@ -244,7 +244,7 @@ func TestACatalogThatFailsPermanentlyIsntDownloadedAgain(t *testing.T) {
 		want string
 	}{
 		{"signature too large", append(Sign(data, key), make([]byte, 8<<10)...), "larger than"},
-		{"not signed with its key", Sign(data, forger), "isn't signed with Laneway's Catalog key"},
+		{"not signed with its key", Sign(data, forger), "isn't signed with Barn's Catalog key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := server(t, func(_ int, w http.ResponseWriter, req *http.Request) {
@@ -361,7 +361,7 @@ func TestTheSignatureIsGivenItsOwnTimeAfterTheCatalogTookMostOfIts(t *testing.T)
 }
 
 func TestTheFirstAttemptAtADownloadMayTakeAsLongAsTheWholeDownloadCouldBefore(t *testing.T) {
-	// Before Laneway tried a download again, the Catalog (with its
+	// Before Barn tried a download again, the Catalog (with its
 	// signature) could take 15 seconds and a release 2 minutes.
 	for _, tc := range []struct {
 		name   string

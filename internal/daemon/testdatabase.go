@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/database"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/database"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // worktreeTestDatabase is the Test Database of the Worktree w, which the Env
@@ -40,7 +40,7 @@ func (d *Daemon) testDatabaseStep(p registry.Project, w worktreeRef, cfg recipe.
 		name, ok := d.worktreeTestDatabase(p, w, cfg)
 		svc, inService := cfg.DatabaseService()
 		if !ok || !inService {
-			return fmt.Errorf("Laneway can't make Test Databases of %s databases; set database.test to off", cfg.Database.Engine)
+			return fmt.Errorf("Barn can't make Test Databases of %s databases; set database.test to off", cfg.Database.Engine)
 		}
 		server, release, err := d.startService(ctx, svc, out)
 		if err != nil {

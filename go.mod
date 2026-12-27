@@ -1,4 +1,4 @@
-module github.com/lanewayhq/laneway
+module github.com/getbarn/barn
 
 go 1.27.0
 

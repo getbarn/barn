@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // The mariadb Plugin's Engine through Seam 1. The fake container engine
@@ -18,7 +18,7 @@ import (
 // real images.
 
 // mariadbContainer is the container of the mariadb Engine's default version.
-const mariadbContainer = "laneway-mariadb-11.8"
+const mariadbContainer = "barn-mariadb-11.8"
 
 func TestLinkingCreatesTheProjectsEmptyMariaDBDatabase(t *testing.T) {
 	t.Parallel()
@@ -30,7 +30,7 @@ func TestLinkingCreatesTheProjectsEmptyMariaDBDatabase(t *testing.T) {
 
 	env := readFile(t, filepath.Join(repo.Dir, ".env"))
 	for _, line := range []string{"DB_HOST=" + d.ServiceHost(), "DB_PORT=3306",
-		"DB_DATABASE=maria_link", "DB_USERNAME=laneway", "DB_PASSWORD=laneway"} {
+		"DB_DATABASE=maria_link", "DB_USERNAME=" + pinnedPluginUser, "DB_PASSWORD=barn"} {
 		assertContains(t, env, line+"\n")
 	}
 	conn := dialMySQL(t, d, 3306, "maria_link")
@@ -82,7 +82,7 @@ func TestAMariaDBCopyCutShortIsCopiedAgainRatherThanKept(t *testing.T) {
 	// some of its tables, and the table that marks the copy unfinished.
 	myExec(t, main, "CREATE DATABASE `maria_cut__feature`")
 	myExec(t, main, "USE `maria_cut__feature`")
-	myExec(t, main, "CREATE TABLE laneway_copy_in_progress (id int)")
+	myExec(t, main, "CREATE TABLE "+pinnedCopyMarkerTable+" (id int)")
 	myExec(t, main, "CREATE TABLE notes (body text)")
 
 	wt := repo.AddWorktree("feature")
@@ -189,8 +189,8 @@ func TestALaravelAppOnTheMariaDBConnectionGetsAMariaDBDatabase(t *testing.T) {
 		"DB_HOST":       d.ServiceHost(),
 		"DB_PORT":       "3306",
 		"DB_DATABASE":   "lara_maria",
-		"DB_USERNAME":   "laneway",
-		"DB_PASSWORD":   "laneway",
+		"DB_USERNAME":   pinnedPluginUser,
+		"DB_PASSWORD":   "barn",
 	} {
 		if got := envValue(t, env, key); got != want {
 			t.Errorf("%s=%q in .env, want %q", key, got, want)
@@ -204,12 +204,12 @@ func TestALaravelAppOnTheMariaDBConnectionGetsAMariaDBDatabase(t *testing.T) {
 	}
 }
 
-func TestALaravelAppOnTheMySQLConnectionOptsIntoAPinnedMariaDBWithLanewayToml(t *testing.T) {
+func TestALaravelAppOnTheMySQLConnectionOptsIntoAPinnedMariaDBWithBarnToml(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	laravelStubs(t, d)
 	repo := laravelRepo(t, "lara-optin")
-	repo.WriteFile("laneway.toml", "[database]\nengine = \"mariadb\"\n\n[services]\nmariadb = \"10.6\"\n").
+	repo.WriteFile("barn.toml", "[database]\nengine = \"mariadb\"\n\n[services]\nmariadb = \"10.6\"\n").
 		Commit("develop against MariaDB 10.6, as production runs")
 
 	d.MustRunCLI(repo.Dir, "link", "--yes")
@@ -222,8 +222,8 @@ func TestALaravelAppOnTheMySQLConnectionOptsIntoAPinnedMariaDBWithLanewayToml(t 
 		"DB_HOST":       d.ServiceHost(),
 		"DB_PORT":       port,
 		"DB_DATABASE":   "lara_optin",
-		"DB_USERNAME":   "laneway",
-		"DB_PASSWORD":   "laneway",
+		"DB_USERNAME":   pinnedPluginUser,
+		"DB_PASSWORD":   "barn",
 	} {
 		if got := envValue(t, env, key); got != want {
 			t.Errorf("%s=%q in .env, want %q", key, got, want)
@@ -231,7 +231,7 @@ func TestALaravelAppOnTheMySQLConnectionOptsIntoAPinnedMariaDBWithLanewayToml(t 
 	}
 	n, _ := strconv.Atoi(port)
 	dialMySQL(t, d, n, "lara_optin")
-	if !d.Engine.IsRunning("laneway-mariadb-10.6") || d.Engine.IsRunning("laneway-mysql-8.4") {
+	if !d.Engine.IsRunning("barn-mariadb-10.6") || d.Engine.IsRunning("barn-mysql-8.4") {
 		t.Fatalf("running containers %v, want MariaDB 10.6's and no MySQL", d.Engine.Containers())
 	}
 }

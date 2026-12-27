@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // rootDomainDaemon starts a daemon whose personal config sets
@@ -47,9 +47,9 @@ func TestTheDashboardIsUnderTheRootDomain(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "rd-dashboard.test")
 
-	page := d.Navigate("https://laneway.rd-dashboard.test/")
+	page := d.Navigate("https://barn.rd-dashboard.test/")
 
-	if page.StatusCode != http.StatusOK || !strings.Contains(page.Body, "<title>Laneway</title>") {
+	if page.StatusCode != http.StatusOK || !strings.Contains(page.Body, "<title>Barn</title>") {
 		t.Fatalf("status %d, want the Dashboard:\n%s", page.StatusCode, page.Body)
 	}
 }
@@ -98,7 +98,7 @@ func TestTheRootDomainInPersonalConfigIsServedAfterARestart(t *testing.T) {
 	}
 	assertRedirectsTo(t, d, "https://feature.shop.rd-config.example.test/orders",
 		"https://demo.shop.rd-config.example.test/orders")
-	if page := d.Navigate("https://laneway.rd-config.example.test/"); !strings.Contains(page.Body, "<title>Laneway</title>") {
+	if page := d.Navigate("https://barn.rd-config.example.test/"); !strings.Contains(page.Body, "<title>Barn</title>") {
 		t.Fatalf("status %d, want the Dashboard:\n%s", page.StatusCode, page.Body)
 	}
 }
@@ -113,7 +113,7 @@ func handshake(d *testkit.Daemon, serverName string) error {
 	return err
 }
 
-func TestOnlyNamesLanewayServesUnderACustomRootDomainGetACertificate(t *testing.T) {
+func TestOnlyNamesBarnServesUnderACustomRootDomainGetACertificate(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "rd-certs.example.test")
 	repo := routedProject(t, "certs")
@@ -126,8 +126,8 @@ func TestOnlyNamesLanewayServesUnderACustomRootDomainGetACertificate(t *testing.
 		"feature.certs.rd-certs.example.test",
 		"demo.certs.rd-certs.example.test",
 		"vite.demo.certs.rd-certs.example.test",
-		"laneway.rd-certs.example.test",
-		// .localhost names Laneway serves under the Root Domain get one
+		"barn.rd-certs.example.test",
+		// .localhost names Barn serves under the Root Domain get one
 		// for the page naming their new URL.
 		"certs.localhost",
 		"vite.demo.certs.localhost",
@@ -141,13 +141,13 @@ func TestOnlyNamesLanewayServesUnderACustomRootDomainGetACertificate(t *testing.
 		"rd-certs.example.test",
 		"queue.certs.rd-certs.example.test",
 		"nope.feature.certs.rd-certs.example.test",
-		"x.y.laneway.rd-certs.example.test",
-		// .localhost names that move to nothing Laneway serves.
+		"x.y.barn.rd-certs.example.test",
+		// .localhost names that move to nothing Barn serves.
 		"nope.certs.localhost",
 		"rd-certs-unknown.localhost",
 	} {
 		if err := handshake(d, name); err == nil {
-			t.Errorf("%s got a certificate, want none: Laneway serves nothing there", name)
+			t.Errorf("%s got a certificate, want none: Barn serves nothing there", name)
 		}
 	}
 }
@@ -161,14 +161,14 @@ func TestAServiceDomainIsServedUnderACustomRootDomain(t *testing.T) {
 	repo := serviceProject(t, "rd-service-shop", `store = "1"`, "[env]\nSTORE_ENDPOINT = \"{store_endpoint}\"\n")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 
-	res := d.Get("https://files.laneway.rd-service.example.test/photos/cat.jpg")
+	res := d.Get("https://files.barn.rd-service.example.test/photos/cat.jpg")
 
 	if res.StatusCode != http.StatusOK || res.Body != "api example.test/store:1 GET /photos/cat.jpg" {
 		t.Fatalf("GET the files Service Domain = %d %q, want the store's API to answer", res.StatusCode, res.Body)
 	}
 	assertContains(t, readFile(t, filepath.Join(repo.Dir, ".env")),
-		"STORE_ENDPOINT=https://files.laneway.rd-service.example.test\n")
-	if err := handshake(d, "nope.laneway.rd-service.example.test"); err == nil {
+		"STORE_ENDPOINT=https://files.barn.rd-service.example.test\n")
+	if err := handshake(d, "nope.barn.rd-service.example.test"); err == nil {
 		t.Errorf("an undeclared Service Domain got a certificate, want none")
 	}
 }
@@ -185,10 +185,10 @@ func TestEveryNameUnderTheLocalhostRootDomainStillGetsACertificate(t *testing.T)
 func TestAProjectsConfigCantSetTheRootDomainOrListenAddresses(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
-	for _, key := range []string{"root_domain = \"lw.example.test\"", "listen = [\"tailscale\"]"} {
-		for _, file := range []string{"laneway.toml", "laneway.local.toml"} {
+	for _, key := range []string{"root_domain = \"barn.example.test\"", "listen = [\"tailscale\"]"} {
+		for _, file := range []string{"barn.toml", "barn.local.toml"} {
 			repo := gitfixture.New(t, "rd-project-config").
-				WriteFile("laneway.toml", processConfig("serve")).
+				WriteFile("barn.toml", processConfig("serve")).
 				Commit("declare web Process").
 				WriteFile(file, key+"\n"+processConfig("serve"))
 
@@ -210,9 +210,9 @@ func TestAnInvalidRootDomainIsAConfigErrorAndTheLastOneIsKept(t *testing.T) {
 	repo := routedProject(t, "rd-invalid-shop")
 	d.MustRunCLI(repo.Dir, "link")
 
-	for _, root := range []string{"https://lw.example.test", "lw.example.test:8443", "lw.example.test/x",
-		"lw.example.test.", "100.101.102.103", "LW.example.test", "lw..example.test", "-lw.example.test",
-		"lw.localhost", tooLongRoot, ""} {
+	for _, root := range []string{"https://barn.example.test", "barn.example.test:8443", "barn.example.test/x",
+		"barn.example.test.", "100.101.102.103", "BARN.example.test", "barn..example.test", "-barn.example.test",
+		"barn.localhost", tooLongRoot, ""} {
 		writeGlobalConfig(t, d, fmt.Sprintf("root_domain = %q\n", root))
 		d.Restart()
 
@@ -229,7 +229,7 @@ func TestChangingTheRootDomainAndRestartingMovesEnvFilesAndInfoButNotDatabaseNam
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "rd-env").
 		WriteFile(".gitignore", ".env\n.env.testing\n").
-		WriteFile("laneway.toml", "[database]\nengine = \"postgres\"\ntest = \"on\"\n\n"+
+		WriteFile("barn.toml", "[database]\nengine = \"postgres\"\ntest = \"on\"\n\n"+
 			"[env]\nAPP_URL = \"{url}\"\nSESSION_DOMAIN = \"{domain}\"\nDB_DATABASE = \"{db}\"\n").
 		Commit("declare a Postgres database with Test Databases").
 		WriteFile(".env.testing", "APP_ENV=testing\n")
@@ -254,11 +254,11 @@ func TestChangingTheRootDomainAndRestartingMovesEnvFilesAndInfoButNotDatabaseNam
 			assertContains(t, env, "DB_DATABASE="+db+"\n")
 		}
 		if info := infoJSON(t, d, tt.dir); info["url"] != "https://"+tt.domain+"/" {
-			t.Errorf("lane info --json in %s gives url %v, want https://%s/", tt.dir, info["url"], tt.domain)
+			t.Errorf("barn info --json in %s gives url %v, want https://%s/", tt.dir, info["url"], tt.domain)
 		}
 	}
 	if info := infoJSON(t, d, wt.Dir); info["domain"] != "t3-7a1c.rd-env.rd-env.example.test" {
-		t.Errorf("lane info --json gives domain %v, want the Worktree's Domain under the Root Domain", info["domain"])
+		t.Errorf("barn info --json gives domain %v, want the Worktree's Domain under the Root Domain", info["domain"])
 	}
 }
 
@@ -288,7 +288,7 @@ func TestChangingTheRootDomainLiveRepatchesEveryWorktreeAndRestartsOnlyRunningPr
 		t.Errorf("the stopped Worktree is %s after the change, want stopped", state)
 	}
 	want := api.RootDomainResponse{Previous: "localhost", RootDomain: "rd-live.example.test",
-		Dashboard: "https://laneway.rd-live.example.test/", CAPage: "http://laneway.rd-live.example.test/ca",
+		Dashboard: "https://barn.rd-live.example.test/", CAPage: "http://barn.rd-live.example.test/ca",
 		Patched:   []string{repo.Dir, wt.Dir},
 		Restarted: []api.RestartedProcesses{{Worktree: repo.Dir, Domain: "rd-live.rd-live.example.test", Processes: []string{"web"}}}}
 	if !reflect.DeepEqual(change, want) {
@@ -360,7 +360,7 @@ func TestAProcessHostLongerThanACommonNameGetsAValidCertificate(t *testing.T) {
 }
 
 // A client that gives up on a Root Domain change, such as Ctrl-C on
-// `lane root-domain set`, doesn't stop it part-way: every Worktree still
+// `barn root-domain set`, doesn't stop it part-way: every Worktree still
 // gets the new Root Domain.
 func TestARootDomainChangeTheClientGivesUpOnStillReachesEveryWorktree(t *testing.T) {
 	t.Parallel()
@@ -370,7 +370,7 @@ func TestARootDomainChangeTheClientGivesUpOnStillReachesEveryWorktree(t *testing
 	command := `trap 'sleep 2; exit 0' TERM; ` + testkit.TestServer(t) + ` & while :; do sleep 0.1; done`
 	repo := gitfixture.New(t, "rd-given-up").
 		WriteFile(".gitignore", ".env\n").
-		WriteFile("laneway.toml", "[env]\nAPP_URL = \"{url}\"\n\n"+processConfig(command)).
+		WriteFile("barn.toml", "[env]\nAPP_URL = \"{url}\"\n\n"+processConfig(command)).
 		Commit("declare a Process that is slow to stop")
 	wt := repo.AddWorktree("t3-9c1d")
 	d.MustRunCLI(repo.Dir, "link", "--yes")

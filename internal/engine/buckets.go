@@ -38,7 +38,7 @@ type Buckets struct {
 	// List prints every Bucket in the Service, one per line.
 	List []string `toml:"list" json:"list"`
 	// Size prints the total size of the objects in {bucket} in bytes, a
-	// decimal integer on a line of its own. Laneway compares it with the
+	// decimal integer on a line of its own. Barn compares it with the
 	// limit on copying a Bucket (bucket_copy_limit) before running Clone.
 	Size []string `toml:"size" json:"size"`
 }
@@ -72,7 +72,7 @@ func (b *Buckets) commands() []bucketCommand {
 	}
 }
 
-// checkBuckets reports the first Bucket command Laneway can't run.
+// checkBuckets reports the first Bucket command Barn can't run.
 func (m *Manifest) checkBuckets() error {
 	if m.Bucket == nil {
 		return nil

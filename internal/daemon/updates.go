@@ -9,15 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/fileblock"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/fileblock"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
 // Plugin updates (spec #48, ADR-0007): a Catalog Plugin stays at the version
-// first installed until `lane plugin update`, since a new version can change
+// first installed until `barn plugin update`, since a new version can change
 // the Env Patch of every Worktree, including ones a Harness is working in.
 
 func (d *Daemon) handleUpdatePlugins(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +45,7 @@ func (d *Daemon) updatePlugins(ctx context.Context, req api.UpdatePluginsRequest
 	cat, err := d.loadCatalog(ctx)
 	if err != nil {
 		return api.UpdatePluginsResponse{}, &api.Error{Code: api.CodePluginsUnavailable,
-			Message: fmt.Sprintf("Laneway couldn't check for Plugin updates: %v", err)}
+			Message: fmt.Sprintf("Barn couldn't check for Plugin updates: %v", err)}
 	}
 	res := api.UpdatePluginsResponse{Updates: []api.PluginUpdate{}}
 	pins := d.pins()
@@ -74,7 +74,7 @@ func (d *Daemon) updatePlugins(ctx context.Context, req api.UpdatePluginsRequest
 		r, ok := releaseOf(cat, u)
 		if !ok || !allowedByAll(pins[u.Name], r.Version) {
 			return res, &api.Error{Code: api.CodeCatalogChanged, Message: fmt.Sprintf(
-				"the Catalog no longer lists Plugin %s %s with SHA-256 %s; run `lane plugin update` again", u.Name, u.To, u.SHA256)}
+				"the Catalog no longer lists Plugin %s %s with SHA-256 %s; run `barn plugin update` again", u.Name, u.To, u.SHA256)}
 		}
 		var generated []api.OutOfDateFile
 		if len(installed[i].Generators) > 0 {
@@ -93,7 +93,7 @@ func (d *Daemon) updatePlugins(ctx context.Context, req api.UpdatePluginsRequest
 }
 
 // generatedFiles are the files in Linked Projects' Worktrees that the Plugin
-// name's Generators wrote: those `lane generate <name>` would leave as they
+// name's Generators wrote: those `barn generate <name>` would leave as they
 // are. A file they would change, or create, may be the developer's own, or
 // was never generated, so it isn't one.
 func (d *Daemon) generatedFiles(name string) []api.OutOfDateFile {
@@ -114,9 +114,9 @@ func (d *Daemon) generatedFiles(name string) []api.OutOfDateFile {
 }
 
 // outOfDate are those of generated (see generatedFiles) that the Plugin
-// name's Generators, since it was updated, would change. Laneway never
+// name's Generators, since it was updated, would change. Barn never
 // rewrites them itself: they are committed files, and only a developer's
-// `lane generate` may change them.
+// `barn generate` may change them.
 func (d *Daemon) outOfDate(name string, generated []api.OutOfDateFile) []api.OutOfDateFile {
 	var stale []api.OutOfDateFile
 	checked := map[string][]fileblock.File{} // by Worktree
@@ -150,7 +150,7 @@ func (d *Daemon) worktreeDirs() []string {
 	return dirs
 }
 
-// updatable are the installed Plugins `lane plugin update` updates: those
+// updatable are the installed Plugins `barn plugin update` updates: those
 // fetched from the Catalog, or only name if set, which must be one.
 func (d *Daemon) updatable(name string) ([]plugin.Plugin, error) {
 	var plugins []plugin.Plugin
@@ -161,7 +161,7 @@ func (d *Daemon) updatable(name string) ([]plugin.Plugin, error) {
 		if p.Source != plugin.CatalogSource {
 			if name != "" {
 				return nil, &api.Error{Code: api.CodeNotFromCatalog, Message: fmt.Sprintf(
-					"Plugin %s was added by hand from %s, so it isn't updated from the Catalog, but from there, with `lane plugin update %[1]s`",
+					"Plugin %s was added by hand from %s, so it isn't updated from the Catalog, but from there, with `barn plugin update %[1]s`",
 					p.Name, p.Source)}
 			}
 			continue
@@ -175,7 +175,7 @@ func (d *Daemon) updatable(name string) ([]plugin.Plugin, error) {
 }
 
 // updateFor is the release the installed Catalog Plugin p would be updated
-// to, if there is one: the Catalog's latest for this Laneway's Plugin API
+// to, if there is one: the Catalog's latest for this Barn's Plugin API
 // that every pin allows, if it is newer than p, or p's version isn't
 // allowed. warning says why there is none, if pins allow no release.
 func updateFor(cat *catalog.Catalog, p plugin.Plugin, pins []config.Pin) (r catalog.Release, ok bool, warning string) {
@@ -247,7 +247,7 @@ func (d *Daemon) pins(dirs ...string) map[string][]config.Pin {
 }
 
 // latestAllowed is, for each Plugin the Catalog lists, its newest release
-// for this Laneway's Plugin API that pins allow, by Plugin name. A Plugin
+// for this Barn's Plugin API that pins allow, by Plugin name. A Plugin
 // with no such release is left out.
 func latestAllowed(cat *catalog.Catalog, pins map[string][]config.Pin) map[string]catalog.Release {
 	latest := map[string]catalog.Release{}
@@ -292,7 +292,7 @@ func releaseOf(cat *catalog.Catalog, u api.PluginUpdate) (catalog.Release, bool)
 	return catalog.Release{}, false
 }
 
-// catalogMaxAge is how long Laneway trusts the Catalog it loaded last to
+// catalogMaxAge is how long Barn trusts the Catalog it loaded last to
 // list the latest releases, for showing available updates, before it loads
 // it again.
 const catalogMaxAge = time.Hour
@@ -318,7 +318,7 @@ func (d *Daemon) loadCatalog(ctx context.Context) (*catalog.Catalog, error) {
 	return cat, err
 }
 
-// availableUpdates are the updates `lane plugin update` would offer, by
+// availableUpdates are the updates `barn plugin update` would offer, by
 // Plugin name: Catalog Plugins' from the Catalog loaded within
 // catalogMaxAge, or else loaded now, and hand-added Plugins' from their
 // sources (see handAddedUpdates). They don't say what new capabilities a

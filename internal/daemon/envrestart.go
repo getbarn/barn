@@ -1,16 +1,16 @@
 package daemon
 
 import (
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/supervisor"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/supervisor"
 )
 
 // Processes read .env when they start, and some never look at it again
-// (Laravel's php artisan serve --no-reload, queue:work), so when Laneway
+// (Laravel's php artisan serve --no-reload, queue:work), so when Barn
 // changes a running Worktree's .env it restarts the Worktree's running
 // Processes.
 
-// restartForEnv restarts the Worktree's running Processes, after Laneway
+// restartForEnv restarts the Worktree's running Processes, after Barn
 // changed its .env, with cfg, the config they start from now, and returns
 // their names. The caller holds s.lifecycle.
 func (d *Daemon) restartForEnv(s *served, cfg worktreeConfig) []string {
@@ -109,7 +109,7 @@ func (d *Daemon) primaryDomainMoved(dir string) {
 
 // restartServedForEnv restarts the running Processes of the served Worktree
 // at dir, if it is running, in the background, after
-// Laneway changed its .env outside a start (`lane link`).
+// Barn changed its .env outside a start (`barn link`).
 func (d *Daemon) restartServedForEnv(dir string) {
 	s := d.servedWorktree(dir)
 	if s == nil {

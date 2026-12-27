@@ -1,9 +1,9 @@
 //go:build ignore
 
-// Gensnapshot refreshes the Catalog snapshot built into Laneway (snapshot/,
+// Gensnapshot refreshes the Catalog snapshot built into Barn (snapshot/,
 // see snapshot.go) from the published Catalog: it downloads the Catalog at
 // catalog.DefaultURL and its signature, and writes them into snapshot/ only
-// if they are signed with the key built into Laneway (catalog.DefaultKey).
+// if they are signed with the key built into Barn (catalog.DefaultKey).
 //
 //	go generate ./internal/catalog
 package main
@@ -14,7 +14,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lanewayhq/laneway/internal/catalog"
+	"github.com/getbarn/barn/internal/catalog"
 )
 
 func main() {
@@ -25,7 +25,7 @@ func main() {
 }
 
 func run() error {
-	tmp, err := os.MkdirTemp("", "laneway-catalog-snapshot-")
+	tmp, err := os.MkdirTemp("", "barn-catalog-snapshot-")
 	if err != nil {
 		return err
 	}

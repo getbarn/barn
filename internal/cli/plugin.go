@@ -10,14 +10,14 @@ import (
 	"sync"
 	"text/tabwriter"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/github"
-	"github.com/lanewayhq/laneway/internal/paths"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/github"
+	"github.com/getbarn/barn/internal/paths"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
-// pluginCommands are the `lane plugin <name>` subcommands.
+// pluginCommands are the `barn plugin <name>` subcommands.
 var pluginCommands = map[string]func(ctx context.Context, env Env, args []string) error{
 	"add":    runPluginAdd,
 	"list":   runPluginList,
@@ -26,7 +26,7 @@ var pluginCommands = map[string]func(ctx context.Context, env Env, args []string
 	"test":   runPluginTest,
 }
 
-const pluginUsage = "use `lane plugin add <dir|github.com/<owner>/<repo>>`, `lane plugin list`, `lane plugin remove <name>`, `lane plugin update [name]` or `lane plugin test [--update]`"
+const pluginUsage = "use `barn plugin add <dir|github.com/<owner>/<repo>>`, `barn plugin list`, `barn plugin remove <name>`, `barn plugin update [name]` or `barn plugin test [--update]`"
 
 func runPlugin(ctx context.Context, env Env, args []string) error {
 	if len(args) == 0 {
@@ -42,13 +42,13 @@ func runPlugin(ctx context.Context, env Env, args []string) error {
 func runPluginAdd(ctx context.Context, env Env, args []string) error {
 	fs := newFlags(env, "plugin add <dir|github.com/<owner>/<repo>[@<tag>]>")
 	yes := fs.Bool("yes", false, "add the Plugin without asking to confirm what it may do")
-	global := fs.Bool("global", false, "add a machine-wide Plugin, turned on only by your global config or a Project's laneway.local.toml")
+	global := fs.Bool("global", false, "add a machine-wide Plugin, turned on only by your global config or a Project's barn.local.toml")
 	// The directory may come before or after the flags.
 	if err := fs.Parse(args); err != nil {
 		return parseFlags(fs, args)
 	}
 	if fs.NArg() == 0 {
-		return usageError{"missing the Plugin's directory or GitHub repository, such as `lane plugin add ./my-plugin` or `lane plugin add github.com/<owner>/<repo>`"}
+		return usageError{"missing the Plugin's directory or GitHub repository, such as `barn plugin add ./my-plugin` or `barn plugin add github.com/<owner>/<repo>`"}
 	}
 	src := fs.Arg(0)
 	if err := parseFlags(fs, fs.Args()[1:]); err != nil {
@@ -73,7 +73,7 @@ func runPluginAdd(ctx context.Context, env Env, args []string) error {
 	if !*yes {
 		printPlugin(env.Stdout, preview)
 		if !confirm(env, "Add it? [y/N] ") {
-			return errors.New("nothing was added; run `lane plugin add --yes <dir|github.com/<owner>/<repo>>` to add a Plugin without asking")
+			return errors.New("nothing was added; run `barn plugin add --yes <dir|github.com/<owner>/<repo>>` to add a Plugin without asking")
 		}
 	}
 	res, err := c.AddPlugin(ctx, req)
@@ -93,25 +93,25 @@ func runPluginAdd(ctx context.Context, env Env, args []string) error {
 	if p, err := paths.FromEnv(env.Getenv); err == nil && p.GlobalConfig() != "" {
 		configFile = p.GlobalConfig()
 	}
-	fmt.Fprintf(env.Stdout, "Turn it on in every Project with plugins = [%q] in %s, or in one Project with it in that Project's laneway.local.toml\n",
+	fmt.Fprintf(env.Stdout, "Turn it on in every Project with plugins = [%q] in %s, or in one Project with it in that Project's barn.local.toml\n",
 		res.Plugin.Name, configFile)
 	printPinned(env.Stdout, res.Plugin)
 	return nil
 }
 
 // printPinned says what hash an added Plugin is pinned to: a later change to
-// its source isn't picked up until `lane plugin update`.
+// its source isn't picked up until `barn plugin update`.
 func printPinned(w io.Writer, p api.Plugin) {
 	if p.SHA256 != "" {
-		fmt.Fprintf(w, "It is pinned to SHA-256 %s until `lane plugin update %s`\n", p.SHA256, p.Name)
+		fmt.Fprintf(w, "It is pinned to SHA-256 %s until `barn plugin update %s`\n", p.SHA256, p.Name)
 	}
 }
 
 // checkPluginName refuses a Plugin whose commands couldn't be run, because
-// Laneway has a command of the Plugin's name.
+// Barn has a command of the Plugin's name.
 func checkPluginName(p api.Plugin) error {
-	if len(p.Commands) > 0 && laneCommand(p.Name) {
-		return fmt.Errorf("Plugin %s adds commands, run as `lane %s <command>`, but `lane %s` is Laneway's own command; rename the Plugin", p.Name, p.Name, p.Name)
+	if len(p.Commands) > 0 && barnCommand(p.Name) {
+		return fmt.Errorf("Plugin %s adds commands, run as `barn %s <command>`, but `barn %s` is Barn's own command; rename the Plugin", p.Name, p.Name, p.Name)
 	}
 	return nil
 }
@@ -122,7 +122,7 @@ func printPlugin(w io.Writer, res api.AddPluginResponse) {
 	p := res.Plugin
 	fmt.Fprintf(w, "Plugin %s %s, from %s\n", p.Name, p.Version, p.Source)
 	if p.Global {
-		fmt.Fprintln(w, "  machine-wide: only your global config or a Project's laneway.local.toml turns it on, never a committed laneway.toml")
+		fmt.Fprintln(w, "  machine-wide: only your global config or a Project's barn.local.toml turns it on, never a committed barn.toml")
 	}
 	if res.Replaces != nil {
 		fmt.Fprintf(w, "  replaces the installed %s %s, from %s\n", res.Replaces.Name, res.Replaces.Version, res.Replaces.Source)
@@ -134,13 +134,13 @@ func printPlugin(w io.Writer, res api.AddPluginResponse) {
 		fmt.Fprintf(w, "  adds the Integration %s, for Projects where %s\n", in.Name, in.Detects)
 	}
 	for _, c := range p.Commands {
-		fmt.Fprintf(w, "  adds the command `lane %s %s`: %s\n", p.Name, c.Name, c.Summary)
+		fmt.Fprintf(w, "  adds the command `barn %s %s`: %s\n", p.Name, c.Name, c.Summary)
 	}
 	for _, e := range p.Engines {
 		fmt.Fprintf(w, "  adds the Engine %s, image %s, port %d\n", e.Name, e.Image, e.Port)
 	}
 	for _, g := range p.Generators {
-		fmt.Fprintf(w, "  adds the Generator %s, run with `lane generate %s`\n", g, p.Name)
+		fmt.Fprintf(w, "  adds the Generator %s, run with `barn generate %s`\n", g, p.Name)
 	}
 	if len(p.Hooks) > 0 {
 		titles := make([]string, len(p.Hooks))
@@ -179,7 +179,7 @@ func runPluginList(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	if len(plugins) == 0 {
-		fmt.Fprintln(env.Stdout, "No Plugins are installed. Add one with `lane plugin add <dir|github.com/<owner>/<repo>>`.")
+		fmt.Fprintln(env.Stdout, "No Plugins are installed. Add one with `barn plugin add <dir|github.com/<owner>/<repo>>`.")
 		return nil
 	}
 	tw := tabwriter.NewWriter(env.Stdout, 0, 0, 2, ' ', 0)
@@ -221,7 +221,7 @@ func andList(items []string) string {
 // openPlugins opens the installed Plugins, for commands that resolve a
 // Project's config without the daemon. The caller closes the Host. Config
 // naming an Engine that the copy of the Catalog the daemon keeps (or the
-// snapshot in Laneway) has, but that isn't installed, says to fetch it, as
+// snapshot in Barn) has, but that isn't installed, says to fetch it, as
 // it does in the daemon.
 func openPlugins(env Env) (*plugin.Host, error) {
 	p, err := paths.FromEnv(env.Getenv)

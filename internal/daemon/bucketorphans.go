@@ -7,11 +7,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/bucket"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/bucket"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // A removed Worktree's Buckets become Orphans like its databases
@@ -46,7 +46,7 @@ func (g goneWorktree) owns(name string) bool {
 }
 
 // declaredBuckets are the names of the Buckets the Project p's config cfg
-// declares, and those its config has declared while Laneway made its
+// declares, and those its config has declared while Barn made its
 // Buckets (registry.RecordDeclaredBuckets).
 func (d *Daemon) declaredBuckets(p registry.Project, cfg recipe.Resolved) []string {
 	names := d.registry.DeclaredBuckets(p.Path)
@@ -148,7 +148,7 @@ func (s bucketStore) drop(ctx context.Context, name string) error { return s.c.D
 func (d *Daemon) bucketStore(ctx context.Context, svc recipe.Service) (orphanStore, func(), error) {
 	e, ok := d.plugins.Engines().Lookup(svc.Engine)
 	if !ok || e.Bucket == nil {
-		return nil, nil, fmt.Errorf("Laneway can't drop %s Buckets", svc.Engine)
+		return nil, nil, fmt.Errorf("Barn can't drop %s Buckets", svc.Engine)
 	}
 	server, release, err := d.startService(ctx, svc, io.Discard)
 	if err != nil {

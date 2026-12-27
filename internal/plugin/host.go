@@ -1,8 +1,8 @@
-// Package plugin is Laneway's Plugin host (ADR-0007): it reads Plugin
+// Package plugin is Barn's Plugin host (ADR-0007): it reads Plugin
 // manifests, keeps the installed Plugins, and runs their WASM modules with
 // wazero as WASI commands, one JSON request on stdin and one JSON response
 // on stdout, with the Project mounted read-only, a time limit, and stderr
-// sent to Laneway's logs.
+// sent to Barn's logs.
 //
 // The daemon and the CLI each open a Host on the same directory of installed
 // Plugins; the Recipe Resolver sees Plugins' Recipes only as recipe.Recipe
@@ -26,11 +26,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/runtimes"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/runtimes"
 )
 
 // DefaultTimeout is how long one call to a Plugin's module may take.
@@ -49,7 +49,7 @@ type Options struct {
 	// after the Plugin.
 	Dir string
 	// CacheDir is where compiled modules are kept between runs of
-	// Laneway; "" keeps them in memory only.
+	// Barn; "" keeps them in memory only.
 	CacheDir string
 	// Log receives what modules write to stderr, and Plugins skipped
 	// because they can't be loaded. Nil discards it.
@@ -59,8 +59,8 @@ type Options struct {
 	// GlobalConfig is the global config file, whose plugins turn on
 	// machine-wide Plugins in every Project; "" for none.
 	GlobalConfig string
-	// Catalog, if set, returns the latest Catalog Laneway has, or nil. An
-	// Engine that a Catalog Plugin not installed adds is one Laneway can
+	// Catalog, if set, returns the latest Catalog Barn has, or nil. An
+	// Engine that a Catalog Plugin not installed adds is one Barn can
 	// fetch, such as after an upgrade left the installed Plugins behind:
 	// config naming it says to fetch it, rather than that the Engine is
 	// unknown. It is called on every resolve, so it must not wait on the
@@ -75,14 +75,14 @@ type Plugin struct {
 	// added yet, its source.
 	Dir string
 	// Source is where it was added from, such as the directory given to
-	// `lane plugin add`.
+	// `barn plugin add`.
 	Source string
 	// SHA256 is its module's hash, hex-encoded, as it was when added: the
 	// installed Plugin is pinned to it. "" without a module.
 	SHA256 string
 	// Engines are the Engines it adds, read from its EngineFiles.
 	Engines []*engine.Manifest
-	// Global is true for a machine-wide Plugin, added with `lane plugin
+	// Global is true for a machine-wide Plugin, added with `barn plugin
 	// add --global`: only personal config may turn it on (see global.go).
 	Global bool
 	// Digest, for a Plugin read from its source (Inspect), hashes
@@ -110,7 +110,7 @@ type Host struct {
 }
 
 // Open loads the Plugins installed in opts.Dir. A Plugin that can't be
-// loaded, such as one targeting another Plugin API version after Laneway was
+// loaded, such as one targeting another Plugin API version after Barn was
 // updated, is skipped and logged.
 func Open(opts Options) (*Host, error) {
 	if opts.Log == nil {
@@ -168,7 +168,7 @@ func loadInstalled(dir string) (Plugin, error) {
 
 // Inspect reads the Plugin in the directory src without adding it, and
 // checks that it can be added: that its manifest is valid and its Recipes,
-// Integrations and Engines don't take names Laneway's or another installed
+// Integrations and Engines don't take names Barn's or another installed
 // Plugin's have.
 func (h *Host) Inspect(src string) (Plugin, error) {
 	p, err := readSource(src)
@@ -346,8 +346,8 @@ func (h *Host) recipes(engines engine.Known) []recipe.Recipe {
 	return recipes
 }
 
-// ResolveDir resolves the Project in dir from its laneway.toml and
-// laneway.local.toml with the installed Plugins' Recipes and Integrations
+// ResolveDir resolves the Project in dir from its barn.toml and
+// barn.local.toml with the installed Plugins' Recipes and Integrations
 // (see Recipes and Integrations), checking the
 // Runtimes found for dir if any are given. The daemon and the CLI read
 // config only through it. The Plugins the config turns on (see turnedOn)
@@ -386,14 +386,14 @@ func (h *Host) resolveDir(dir string, assumed []*engine.Manifest, found []runtim
 	return res, err
 }
 
-// knownEngines are the installed Engines and those Laneway can fetch.
+// knownEngines are the installed Engines and those Barn can fetch.
 func (h *Host) knownEngines() engine.Known {
 	return engine.Known{Installed: h.Engines(), Fetchable: h.FetchableEngines()}
 }
 
-// FetchableEngines are the names of the Engines Laneway hasn't installed but
+// FetchableEngines are the names of the Engines Barn hasn't installed but
 // can fetch from the Catalog (see Options.Catalog): those that each Catalog
-// Plugin not installed adds at its latest release for this Laneway's Plugin
+// Plugin not installed adds at its latest release for this Barn's Plugin
 // API.
 func (h *Host) FetchableEngines() []string {
 	if h.opts.Catalog == nil {
@@ -448,7 +448,7 @@ func decode(what string, out []byte, err error, res any) error {
 		return fmt.Errorf("%s: %s", what, envelope.Error)
 	}
 	if err := json.Unmarshal(out, res); err != nil {
-		return fmt.Errorf("%s answered with a response Laneway can't read: %w", what, err)
+		return fmt.Errorf("%s answered with a response Barn can't read: %w", what, err)
 	}
 	return nil
 }

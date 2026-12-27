@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// `lane plugin remove` (spec #48): it refuses while a Linked Project uses
+// `barn plugin remove` (spec #48): it refuses while a Linked Project uses
 // the Plugin, and never removes a Service's data.
 
 func TestAnUnusedPluginIsRemoved(t *testing.T) {
@@ -78,18 +78,18 @@ func TestRemovingAPluginWhoseEngineALinkedProjectUsesIsRefused(t *testing.T) {
 	assertContains(t, res.Stderr, "  rm-kv: its Service kv:1\n")
 }
 
-func TestRemovingAPluginOnlyALinkedProjectsLanewayTomlNamesIsRefused(t *testing.T) {
+func TestRemovingAPluginOnlyALinkedProjectsBarnTomlNamesIsRefused(t *testing.T) {
 	t.Parallel()
 	server := newRequestLog(t)
 	d := testkit.StartDaemon(t)
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", notifyPlugin(t, server))
-	repo := notifiedRepo(t, "rm-named", server, "laneway.toml", "plugins = [\"notify\"]\n")
+	repo := notifiedRepo(t, "rm-named", server, "barn.toml", "plugins = [\"notify\"]\n")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 
 	res := d.RunCLI(d.Home, "plugin", "remove", "notify")
 
 	if res.ExitCode == 0 {
-		t.Fatalf("removing a Plugin a Project's laneway.toml names exited 0:\n%s", res.Output())
+		t.Fatalf("removing a Plugin a Project's barn.toml names exited 0:\n%s", res.Output())
 	}
 	assertContains(t, res.Stderr, "Plugin notify is used by these Linked Projects, so it wasn't removed:")
 	assertContains(t, res.Stderr, "  rm-named: its config turns it on (plugins)\n")
@@ -101,7 +101,7 @@ func TestRemovingAnEnginesPluginStopsItsServiceAndKeepsItsData(t *testing.T) {
 	repo := serviceProject(t, "rm-kv-data", `kv = "1"`, "")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	c := dialRedis(t, d, 7379)
-	c.do("AUTH", "laneway")
+	c.do("AUTH", "barn")
 	if got := c.do("SET", "greeting", "hello"); got != "+OK" {
 		t.Fatalf("SET = %q, want +OK", got)
 	}
@@ -111,17 +111,17 @@ func TestRemovingAnEnginesPluginStopsItsServiceAndKeepsItsData(t *testing.T) {
 	res := d.MustRunCLI(d.Home, "plugin", "remove", "kv")
 
 	assertContains(t, res.Stdout, "Kept the data of the Service kv:1")
-	if d.Engine.IsRunning("laneway-kv-1") {
+	if d.Engine.IsRunning("barn-kv-1") {
 		t.Error("the kv container is still running after its Engine's Plugin was removed")
 	}
 	if services := d.MustRunCLI(d.Home, "services").Stdout; strings.Contains(services, "kv:1") {
-		t.Errorf("lane services still lists kv:1 after its Engine's Plugin was removed:\n%s", services)
+		t.Errorf("barn services still lists kv:1 after its Engine's Plugin was removed:\n%s", services)
 	}
 
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", testkit.Plugin(t, "kv"))
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	c = dialRedis(t, d, 7379)
-	c.do("AUTH", "laneway")
+	c.do("AUTH", "barn")
 	if got := c.do("GET", "greeting"); got != "hello" {
 		t.Errorf("GET greeting = %q after adding the Plugin again, want the value set before it was removed", got)
 	}
@@ -150,7 +150,7 @@ func TestAPluginWithAnEngineIsFoundInUseByAProjectWhoseConfigCantBeRead(t *testi
 	d := kvDaemon(t)
 	repo := serviceProject(t, "rm-unreadable", `kv = "1"`, "")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
-	repo.WriteFile("laneway.local.toml", "[services\n")
+	repo.WriteFile("barn.local.toml", "[services\n")
 
 	res := d.RunCLI(d.Home, "plugin", "remove", "kv")
 
@@ -169,5 +169,5 @@ func TestAPluginNotInstalledCantBeRemoved(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("removing a Plugin that isn't installed exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "no Plugin named redis is installed; `lane plugin list` lists them")
+	assertContains(t, res.Stderr, "no Plugin named redis is installed; `barn plugin list` lists them")
 }

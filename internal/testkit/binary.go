@@ -10,16 +10,16 @@ import (
 	"testing"
 )
 
-// BuildBinary compiles cmd/lane into a temporary directory and returns the
-// binary's path, for tests that need a real `lane` process (or one on PATH).
+// BuildBinary compiles cmd/barn into a temporary directory and returns the
+// binary's path, for tests that need a real `barn` process (or one on PATH).
 // Go's build cache keeps repeat builds cheap.
 func BuildBinary(t testing.TB) string {
 	t.Helper()
-	return build(t, "./cmd/lane", "lane")
+	return build(t, "./cmd/barn", "barn")
 }
 
 // TestServer compiles the test HTTP-server Process (package testserver) and
-// returns the binary's path, for use in a Process command in laneway.toml. The
+// returns the binary's path, for use in a Process command in barn.toml. The
 // server listens on --port, or on $PORT without it, answers every request
 // with a JSON testserver.Response and echoes bytes on a WebSocket at /ws.
 func TestServer(t testing.TB) string {
@@ -38,7 +38,7 @@ func build(t testing.TB, pkg, name string) string {
 	return bin
 }
 
-// moduleRoot is the directory of Laneway's go.mod.
+// moduleRoot is the directory of Barn's go.mod.
 func moduleRoot(t testing.TB) string {
 	t.Helper()
 	out, err := exec.Command("go", "env", "GOMOD").Output()
@@ -105,16 +105,16 @@ var pluginBuilds sync.Map // name → func() ([]byte, error)
 // directory shared by every test run, like Go's build cache, so that they
 // share compiled Plugin modules (paths.PluginCache), since compiling a module
 // takes about a second and it's keyed by the module's content.
-var cacheHome = filepath.Join(os.TempDir(), "laneway-test-cache")
+var cacheHome = filepath.Join(os.TempDir(), "barn-test-cache")
 
 // pluginCacheDir is where test daemons keep compiled modules, as their CLI
 // commands do.
-var pluginCacheDir = filepath.Join(cacheHome, "laneway", "plugins")
+var pluginCacheDir = filepath.Join(cacheHome, "barn", "plugins")
 
 // buildPlugin compiles the test Plugin name for wasip1 and returns its
 // module.
 func buildPlugin(root, name string) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "laneway-test-plugin-")
+	dir, err := os.MkdirTemp("", "barn-test-plugin-")
 	if err != nil {
 		return nil, err
 	}

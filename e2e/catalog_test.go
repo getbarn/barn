@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // The Catalog through Seam 1: each test serves its own Catalog
@@ -53,7 +53,7 @@ func fullCatalog(t *testing.T) *testkit.Catalog {
 	return cat
 }
 
-// installedPlugins are the names `lane plugin list` shows.
+// installedPlugins are the names `barn plugin list` shows.
 func installedPlugins(t *testing.T, d *testkit.Daemon) []string {
 	t.Helper()
 	var names []string
@@ -112,7 +112,7 @@ func kvRelease(t *testing.T, version string, apiVersion int) string {
 		`{"name": "kv", "version": %q, "api_version": %d, "engines": ["kv.toml"]}`, version, apiVersion))
 }
 
-func TestLinkingFetchesThePluginsLatestReleaseForThisLanewaysPluginAPI(t *testing.T) {
+func TestLinkingFetchesThePluginsLatestReleaseForThisBarnsPluginAPI(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(kvRelease(t, "1.2.0", 1))
@@ -128,7 +128,7 @@ func TestLinkingFetchesThePluginsLatestReleaseForThisLanewaysPluginAPI(t *testin
 	assertLineWith(t, d.MustRunCLI(d.Home, "plugin", "list").Stdout, "kv", "1.10.0", "Catalog")
 }
 
-func TestACatalogNotSignedWithLanewaysKeyIsRefusedAndNothingIsFetchedFromIt(t *testing.T) {
+func TestACatalogNotSignedWithBarnsKeyIsRefusedAndNothingIsFetchedFromIt(t *testing.T) {
 	t.Parallel()
 	cat := fullCatalog(t)
 	cat.Forge()
@@ -137,14 +137,14 @@ func TestACatalogNotSignedWithLanewaysKeyIsRefusedAndNothingIsFetchedFromIt(t *t
 	needsKV := serviceProject(t, "kv-forged", `kv = "1"`, "")
 
 	res := d.MustRunCLI(plain.Dir, "link", "--yes")
-	assertContains(t, res.Stderr, "isn't signed with Laneway's Catalog key")
+	assertContains(t, res.Stderr, "isn't signed with Barn's Catalog key")
 	failed := d.RunCLI(needsKV.Dir, "link", "--yes")
 
 	if failed.ExitCode == 0 {
 		t.Fatalf("Linking a Project needing kv from a forged Catalog exited 0:\n%s", failed.Output())
 	}
-	assertContains(t, failed.Stderr, `Laneway has no Service "kv"`)
-	assertContains(t, failed.Stderr, "isn't signed with Laneway's Catalog key")
+	assertContains(t, failed.Stderr, `Barn has no Service "kv"`)
+	assertContains(t, failed.Stderr, "isn't signed with Barn's Catalog key")
 	if got := installedPlugins(t, d); len(got) != 0 {
 		t.Fatalf("installed Plugins = %v, want none", got)
 	}
@@ -177,11 +177,11 @@ func TestLinkingOfflineFailsNamingThePluginsItCouldntFetch(t *testing.T) {
 	t.Parallel()
 	cat := fullCatalog(t)
 	d := catalogDaemon(t, cat)
-	// Linking online once leaves Laneway knowing what the Catalog lists.
+	// Linking online once leaves Barn knowing what the Catalog lists.
 	d.MustRunCLI(gitfixture.New(t, "online-app").WriteFile("README", "hi\n").Commit("plain").Dir, "link", "--yes")
 	cat.Offline()
 	repo := procfileRepo(t, "offline-app", "web: sleep 60\n").
-		WriteFile("laneway.toml", "[services]\nkv = \"1\"\n").
+		WriteFile("barn.toml", "[services]\nkv = \"1\"\n").
 		Commit("kv")
 
 	res := d.RunCLI(repo.Dir, "link", "--yes")
@@ -189,8 +189,8 @@ func TestLinkingOfflineFailsNamingThePluginsItCouldntFetch(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("Linking offline exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "this Project needs Plugins from the Catalog that Laneway couldn't fetch: kv, procfile")
-	assertContains(t, res.Stderr, "run `lane link` again")
+	assertContains(t, res.Stderr, "this Project needs Plugins from the Catalog that Barn couldn't fetch: kv, procfile")
+	assertContains(t, res.Stderr, "run `barn link` again")
 	if got := installedPlugins(t, d); len(got) != 0 {
 		t.Fatalf("installed Plugins = %v, want none", got)
 	}
@@ -211,8 +211,8 @@ func TestLinkingWithoutEverReachingTheCatalogSaysSoWhenTheConfigNamesAnUnknownEn
 	if res.ExitCode == 0 {
 		t.Fatalf("Linking exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, `Laneway has no Service "kv"`)
-	assertContains(t, res.Stderr, "Laneway couldn't check the Catalog for Plugins this Project needs")
+	assertContains(t, res.Stderr, `Barn has no Service "kv"`)
+	assertContains(t, res.Stderr, "Barn couldn't check the Catalog for Plugins this Project needs")
 }
 
 func TestLinkingAfterConfirmingTheEnvPatchShowsTheFetchedPluginsAndWarningsOnce(t *testing.T) {
@@ -225,7 +225,7 @@ func TestLinkingAfterConfirmingTheEnvPatchShowsTheFetchedPluginsAndWarningsOnce(
 	res := d.RunCLIWithInput(repo.Dir, "y\n", "link")
 
 	if res.ExitCode != 0 {
-		t.Fatalf("lane link exited %d:\n%s", res.ExitCode, res.Output())
+		t.Fatalf("barn link exited %d:\n%s", res.ExitCode, res.Output())
 	}
 	if n := strings.Count(res.Stdout, "Fetched Plugin kv 0.1.0 from the Catalog"); n != 1 {
 		t.Fatalf("the fetched Plugin is shown %d times, want once:\n%s", n, res.Stdout)
@@ -235,12 +235,12 @@ func TestLinkingAfterConfirmingTheEnvPatchShowsTheFetchedPluginsAndWarningsOnce(
 	cat.Forge()
 	other := serviceProject(t, "kv-confirmed-2", `kv = "1"`, "[env]\nKV_PORT = \"{kv_port}\"\n")
 	res = d.RunCLIWithInput(other.Dir, "y\n", "link")
-	if n := strings.Count(res.Stderr, "isn't signed with Laneway's Catalog key"); n != 1 {
+	if n := strings.Count(res.Stderr, "isn't signed with Barn's Catalog key"); n != 1 {
 		t.Fatalf("the refused Catalog is warned about %d times, want once:\n%s", n, res.Stderr)
 	}
 }
 
-func TestACatalogRecipeIsntFetchedForAProjectARecipeLanewayHasDetects(t *testing.T) {
+func TestACatalogRecipeIsntFetchedForAProjectARecipeBarnHasDetects(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(withManifest(t, testkit.Plugin(t, "layers"), `{"name": "layers", "version": "0.1.0", "api_version": 1,
@@ -283,9 +283,9 @@ func TestLinkingWithoutEverReachingTheCatalogWarnsThatPluginsItNeedsMayNotBeTher
 
 	res := d.MustRunCLI(repo.Dir, "link", "--yes")
 
-	assertContains(t, res.Stderr, "warning: Laneway has never been able to fetch the Catalog")
+	assertContains(t, res.Stderr, "warning: Barn has never been able to fetch the Catalog")
 	assertContains(t, res.Stderr, "so it couldn't fetch any Plugin from it this Project needs")
-	assertContains(t, res.Stderr, "run `lane link` again")
+	assertContains(t, res.Stderr, "run `barn link` again")
 }
 
 func TestARecipeServiceWhoseEngineIsntInstalledOrInTheCatalogIsNamedAsUnknown(t *testing.T) {
@@ -299,10 +299,10 @@ func TestARecipeServiceWhoseEngineIsntInstalledOrInTheCatalogIsNamedAsUnknown(t 
 	if res.ExitCode == 0 {
 		t.Fatalf("Linking exited 0 without the Engines the Recipe names:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, `the laravel Recipe (Plugin laravel): services.mailpit: Laneway has no Service "mailpit"`)
+	assertContains(t, res.Stderr, `the laravel Recipe (Plugin laravel): services.mailpit: Barn has no Service "mailpit"`)
 }
 
-func TestLinkingOfflineOnAFreshInstallFailsNamingThePluginsTheCatalogSnapshotInLanewaySaysItNeeds(t *testing.T) {
+func TestLinkingOfflineOnAFreshInstallFailsNamingThePluginsTheCatalogSnapshotInBarnSaysItNeeds(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.PublishFirstParty()
@@ -315,14 +315,14 @@ func TestLinkingOfflineOnAFreshInstallFailsNamingThePluginsTheCatalogSnapshotInL
 	if res.ExitCode == 0 {
 		t.Fatalf("Linking offline on a fresh install exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "this Project needs Plugins from the Catalog that Laneway couldn't fetch: laravel")
-	assertContains(t, res.Stderr, "run `lane link` again")
+	assertContains(t, res.Stderr, "this Project needs Plugins from the Catalog that Barn couldn't fetch: laravel")
+	assertContains(t, res.Stderr, "run `barn link` again")
 	if out := d.MustRunCLI(d.Home, "status").Output(); strings.Contains(out, "lara-offline") {
 		t.Fatalf("the Project was Linked anyway:\n%s", out)
 	}
 }
 
-func TestLaneDoctorAndLaneInitOfflineSayToRunThemAgainNotLaneLink(t *testing.T) {
+func TestBarnDoctorAndBarnInitOfflineSayToRunThemAgainNotBarnLink(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(testkit.Plugin(t, "kv"))
@@ -333,10 +333,10 @@ func TestLaneDoctorAndLaneInitOfflineSayToRunThemAgainNotLaneLink(t *testing.T) 
 	doctor := d.RunCLI(repo.Dir, "doctor").Stdout
 	initForce := d.RunCLI(repo.Dir, "init", "--force").Stderr
 
-	assertContains(t, doctor, "this Project needs Plugins from the Catalog that Laneway couldn't fetch: kv")
-	assertContains(t, doctor, "run `lane doctor` again")
-	assertNotContains(t, doctor, "run `lane link` again")
-	assertContains(t, initForce, "this Project needs Plugins from the Catalog that Laneway couldn't fetch: kv")
-	assertContains(t, initForce, "run `lane init --force` again")
-	assertNotContains(t, initForce, "run `lane link` again")
+	assertContains(t, doctor, "this Project needs Plugins from the Catalog that Barn couldn't fetch: kv")
+	assertContains(t, doctor, "run `barn doctor` again")
+	assertNotContains(t, doctor, "run `barn link` again")
+	assertContains(t, initForce, "this Project needs Plugins from the Catalog that Barn couldn't fetch: kv")
+	assertContains(t, initForce, "run `barn init --force` again")
+	assertNotContains(t, initForce, "run `barn link` again")
 }

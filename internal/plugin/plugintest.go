@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/engine"
 )
 
-// A Plugin's test cases, run by `lane plugin test`, live beside its manifest:
+// A Plugin's test cases, run by `barn plugin test`, live beside its manifest:
 //
 //	testdata/<case>/project/        a fixture Project, mounted as the Project
 //	testdata/<case>/events/*.json   sample events for its hooks
@@ -62,7 +62,7 @@ func (c TestCase) WriteGolden() error {
 
 // caseOutput is a golden file: what each part of the Plugin returned for
 // the case. Only Recipes and Integrations that detect the fixture Project
-// are run, as Laneway runs only those.
+// are run, as Barn runs only those.
 type caseOutput struct {
 	Recipes      map[string]layerOutput   `json:"recipes,omitempty"`
 	Integrations map[string]layerOutput   `json:"integrations,omitempty"`
@@ -77,7 +77,7 @@ type layerOutput struct {
 	// Detected is the detection rule that matched, such as "artisan
 	// exists".
 	Detected string `json:"detected"`
-	// Error is why the call failed, or why Laneway would refuse its layer.
+	// Error is why the call failed, or why Barn would refuse its layer.
 	Error                string          `json:"error,omitempty"`
 	Layer                json.RawMessage `json:"layer,omitempty"`
 	TestDatabase         bool            `json:"test_database,omitempty"`
@@ -86,12 +86,12 @@ type layerOutput struct {
 	TestEnv *testEnv `json:"test_env,omitempty"`
 	// ExportEnv is whether a Recipe says its stack doesn't read .env.
 	ExportEnv bool `json:"export_env,omitempty"`
-	// Warnings are those the module returned, then Laneway's about the
+	// Warnings are those the module returned, then Barn's about the
 	// layer, such as a key it doesn't know.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// effectsOutput is what a hook or Generator returned: the effects Laneway
+// effectsOutput is what a hook or Generator returned: the effects Barn
 // would apply, and why it would refuse the others.
 type effectsOutput struct {
 	Error    string   `json:"error,omitempty"`
@@ -160,7 +160,7 @@ func (h *Host) caseOutput(p Plugin, dir string) (caseOutput, error) {
 		return out, fmt.Errorf("it has no fixture Project (%s/) and no sample events (%s/*.json); add one or the other", caseDir, caseEvents)
 	}
 	if hasProject {
-		// The Plugin isn't installed, so its own Engines join Laneway's.
+		// The Plugin isn't installed, so its own Engines join Barn's.
 		engines := append(slices.Clip(p.Engines), h.Engines()...)
 		for _, decl := range p.Recipes {
 			matched, ok := decl.Detect.Match(project)
@@ -198,7 +198,7 @@ func (h *Host) caseOutput(p Plugin, dir string) (caseOutput, error) {
 		mount := project
 		if !hasProject {
 			// A hook still has a Worktree mounted: an empty one.
-			empty, err := os.MkdirTemp("", "laneway-plugin-test-")
+			empty, err := os.MkdirTemp("", "barn-plugin-test-")
 			if err != nil {
 				return out, err
 			}
@@ -213,7 +213,7 @@ func (h *Host) caseOutput(p Plugin, dir string) (caseOutput, error) {
 	return out, nil
 }
 
-// check records err, or, for a layer the module returned, what Laneway
+// check records err, or, for a layer the module returned, what Barn
 // would say about it: why it would refuse it, and its warnings.
 func (o *layerOutput) check(source string, engines engine.Set, err error) {
 	if err != nil {
@@ -248,7 +248,7 @@ func assumeServices(raw json.RawMessage, engines engine.Set) engine.Set {
 }
 
 // checked is the effects a hook or Generator of p returned (or the error
-// err it failed with) as Laneway would apply them: the effects p may
+// err it failed with) as Barn would apply them: the effects p may
 // return, and a warning for each one refused.
 func checked(p Plugin, source string, effects []Effect, err error) effectsOutput {
 	if err != nil {

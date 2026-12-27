@@ -12,16 +12,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/envpatch"
-	"github.com/lanewayhq/laneway/internal/fileblock"
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
-	"github.com/lanewayhq/laneway/internal/runtimes"
+	"github.com/getbarn/barn/internal/envpatch"
+	"github.com/getbarn/barn/internal/fileblock"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/runtimes"
 )
 
-// Effects (ADR-0007): what a Plugin's hooks and commands ask Laneway to do.
-// Laneway applies them itself, under its usual rules, and only the kinds the
+// Effects (ADR-0007): what a Plugin's hooks and commands ask Barn to do.
+// Barn applies them itself, under its usual rules, and only the kinds the
 // Plugin's manifest declares. Hooks (hooks.go) and commands
 // (plugincommands.go) both apply them here: checkEffects, then applyEffect
 // for each in order. To add an effect kind, add its case to applyEffect.
@@ -34,7 +34,7 @@ type effectTarget struct {
 	// dir is where exec effects run: the Worktree's directory, or the
 	// main Worktree's once it is gone.
 	dir string
-	// gone is why the Worktree has no .env for Laneway to set any more,
+	// gone is why the Worktree has no .env for Barn to set any more,
 	// such as "the Worktree was removed"; "" while it has.
 	gone string
 	// source names what returned the effects in errors and warnings, such
@@ -82,7 +82,7 @@ func (d *Daemon) applyEffects(ctx context.Context, t *effectTarget, effects []pl
 }
 
 // applyEffect applies one checked effect for t. Commands' output goes to
-// out. Warning effects, and effects Laneway can't apply, go to warn. An
+// out. Warning effects, and effects Barn can't apply, go to warn. An
 // error is why the effect failed, such as a command exiting non-zero.
 func (d *Daemon) applyEffect(ctx context.Context, t *effectTarget, e plugin.Effect, out io.Writer, warn func(string)) error {
 	if err := ctx.Err(); err != nil {
@@ -104,13 +104,13 @@ func (d *Daemon) applyEffect(ctx context.Context, t *effectTarget, e plugin.Effe
 	case plugin.EffectFile:
 		return d.fileEffect(t, *e.File, warn)
 	}
-	warn(fmt.Sprintf("%s returned %s effect, but Laneway doesn't apply %s effects yet, so it was skipped",
+	warn(fmt.Sprintf("%s returned %s effect, but Barn doesn't apply %s effects yet, so it was skipped",
 		t.source, plugin.Article(e.Kind), e.Kind))
 	return nil
 }
 
 // execEffect runs command (no shell) in t's directory as setup steps run:
-// with its Runtimes and the LANEWAY_* variables (see setupEnv).
+// with its Runtimes and the BARN_* variables (see setupEnv).
 func (d *Daemon) execEffect(ctx context.Context, t *effectTarget, command []string, out io.Writer) error {
 	if t.env == nil {
 		cfg, err := d.effectConfig(t)
@@ -140,8 +140,8 @@ func (d *Daemon) execEffect(ctx context.Context, t *effectTarget, command []stri
 	return err
 }
 
-// fileEffect merges block into the Worktree's files the way `lane generate`
-// does (see fileblock): only Laneway's own block or entries change, and
+// fileEffect merges block into the Worktree's files the way `barn generate`
+// does (see fileblock): only Barn's own block or entries change, and
 // merging again changes nothing.
 func (d *Daemon) fileEffect(t *effectTarget, block fileblock.Block, warn func(string)) error {
 	if t.gone != "" {
@@ -161,7 +161,7 @@ func (d *Daemon) fileEffect(t *effectTarget, block fileblock.Block, warn func(st
 // envEffect sets env in the Worktree's .env the way the Env Patch sets its
 // keys: changing only those keys, creating .env from the same seeds, and
 // backing up the original first. Keys the Env Patch owns are left to it,
-// with a warning, since laneway.toml's env decides them.
+// with a warning, since barn.toml's env decides them.
 func (d *Daemon) envEffect(t *effectTarget, env map[string]string, warn func(string)) error {
 	if t.gone != "" {
 		warn(fmt.Sprintf("%s set %s, but %s, so there is no .env to set them in",
@@ -176,8 +176,8 @@ func (d *Daemon) envEffect(t *effectTarget, env map[string]string, warn func(str
 	values := map[string]string{}
 	for _, k := range slices.Sorted(maps.Keys(env)) {
 		if _, ok := owned[k]; ok {
-			warn(fmt.Sprintf("%s set %s, which the Env Patch sets, so Laneway left it to the Env Patch; "+
-				"set env.%s in laneway.toml or laneway.local.toml to change it", t.source, k, k))
+			warn(fmt.Sprintf("%s set %s, which the Env Patch sets, so Barn left it to the Env Patch; "+
+				"set env.%s in barn.toml or barn.local.toml to change it", t.source, k, k))
 			continue
 		}
 		values[k] = env[k]

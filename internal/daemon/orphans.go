@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/database"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/database"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // OrphanGrace is how long an Orphan is kept before it is dropped, so that a
@@ -20,7 +20,7 @@ import (
 // at once.
 const OrphanGrace = 24 * time.Hour
 
-// OrphanRetry is how long Laneway waits to try again after Orphans that are
+// OrphanRetry is how long Barn waits to try again after Orphans that are
 // due could not be dropped (no container engine, say).
 const OrphanRetry = time.Hour
 
@@ -139,7 +139,7 @@ func (d *Daemon) addOrphans(orphans []registry.Orphan, gone []goneWorktree) {
 // become Orphans too, since the same time, as do the other Buckets of the
 // Worktrees gone (orphanedBuckets). It starts the Services to look. If it
 // can't, the records stay as they are: dropping a database or Bucket that
-// doesn't exist is fine, and `lane gc` finds leftover copies.
+// doesn't exist is fine, and `barn gc` finds leftover copies.
 func (d *Daemon) checkOrphans(ctx context.Context, orphans []registry.Orphan, gone []goneWorktree) {
 	for _, batch := range byService(orphans) {
 		s, release, err := d.orphanStore(ctx, batch[0])
@@ -350,7 +350,7 @@ func (d *Daemon) dropper(ctx context.Context, svc recipe.Service) (e database.Dr
 	e, ok := d.databaseEngine(recipe.Database{Engine: svc.Engine}, server).(database.Dropper)
 	if !ok {
 		release()
-		return nil, nil, fmt.Errorf("Laneway can't drop %s databases", svc.Engine)
+		return nil, nil, fmt.Errorf("Barn can't drop %s databases", svc.Engine)
 	}
 	return e, release, nil
 }

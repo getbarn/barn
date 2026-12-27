@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/gitrepo"
 )
 
 // fetchPlugins is POST /v1/plugins/fetch: it installs from the Catalog,
 // without Linking anything, what commands that read a Project's files
-// without the daemon need (`lane init`, `lane doctor`, `lane generate`):
+// without the daemon need (`barn init`, `barn doctor`, `barn generate`):
 // the Catalog Plugins the Project in req.Dir needs, as Linking it would, or
 // the Catalog Plugin req.Name. The daemon fetches them, rather than the
 // CLI, since it owns the installed Plugins.
@@ -62,22 +62,22 @@ func (d *Daemon) fetchNamedPlugin(ctx context.Context, name, dir string) (api.Fe
 	}
 	if cat == nil {
 		return res, &api.Error{Code: api.CodePluginsUnavailable,
-			Message: fmt.Sprintf("no Plugin named %s is installed, and Laneway couldn't fetch the Plugin %s from the Catalog: %v", name, name, loadErr)}
+			Message: fmt.Sprintf("no Plugin named %s is installed, and Barn couldn't fetch the Plugin %s from the Catalog: %v", name, name, loadErr)}
 	}
 	r, ok := latestAllowed(cat, d.pins(dir))[name]
 	switch {
 	case !ok && slices.ContainsFunc(cat.Plugins, func(p catalog.Plugin) bool { return p.Name == name }):
 		return res, &api.Error{Code: api.CodePluginsUnavailable,
-			Message: fmt.Sprintf("no release of the Plugin %s in the Catalog is allowed by its version pins and speaks this Laneway's Plugin API", name)}
+			Message: fmt.Sprintf("no release of the Plugin %s in the Catalog is allowed by its version pins and speaks this Barn's Plugin API", name)}
 	case !ok:
 		return res, &api.Error{Code: api.CodeUnknownPlugin,
-			Message: fmt.Sprintf("no Plugin named %s is installed, and the Catalog doesn't list it; add it with `lane plugin add <dir|github.com/<owner>/<repo>>`", name)}
+			Message: fmt.Sprintf("no Plugin named %s is installed, and the Catalog doesn't list it; add it with `barn plugin add <dir|github.com/<owner>/<repo>>`", name)}
 	}
 	p, err := d.installRelease(ctx, name, r)
 	if err != nil {
 		d.log.Warn("couldn't fetch a Plugin from the Catalog", "plugin", name, "version", r.Version, "err", err)
 		return res, &api.Error{Code: api.CodePluginsUnavailable,
-			Message: fmt.Sprintf("Laneway couldn't fetch the Plugin %s from the Catalog (%s): %s %s: %v", name, d.catalog.URL(), name, r.Version, err)}
+			Message: fmt.Sprintf("Barn couldn't fetch the Plugin %s from the Catalog (%s): %s %s: %v", name, d.catalog.URL(), name, r.Version, err)}
 	}
 	d.log.Info("Plugin fetched from the Catalog", "plugin", p.Name, "version", p.Version, "sha256", p.SHA256)
 	res.Fetched = append(res.Fetched, apiPlugin(p))

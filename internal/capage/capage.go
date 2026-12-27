@@ -1,7 +1,7 @@
-// Package capage is the page another device installs Laneway's root CA from,
+// Package capage is the page another device installs Barn's root CA from,
 // at /ca on the Dashboard Domain. The daemon serves it over plain HTTP as well
 // as HTTPS (the one exception to its redirect), so a phone can open it before
-// it trusts Laneway's certificates. It offers the root certificate and an
+// it trusts Barn's certificates. It offers the root certificate and an
 // iOS configuration profile holding it, with short instructions per
 // platform. Only the public root certificate is ever read, never its key.
 package capage
@@ -30,8 +30,8 @@ func Has(path string) bool {
 
 // The files the page links, under Path.
 const (
-	certFile    = "laneway-root.crt"
-	profileFile = "laneway.mobileconfig"
+	certFile    = "barn-root.crt"
+	profileFile = "barn.mobileconfig"
 	styleFile   = "style.css"
 	qrFile      = "qr.svg"
 )
@@ -43,7 +43,7 @@ var page = template.Must(template.ParseFS(static, "static/ca.html"))
 
 // Config is what the page needs from the daemon.
 type Config struct {
-	// RootCert is the file holding Laneway's root CA certificate (PEM).
+	// RootCert is the file holding Barn's root CA certificate (PEM).
 	RootCert string
 	// QR is the URL the QR code at /ca/qr.svg encodes: the page's own
 	// plain-HTTP URL, read on every request. "" means no QR code, as
@@ -153,12 +153,12 @@ func headers(next http.Handler) http.Handler {
 	})
 }
 
-// readRootCert reads Laneway's root CA certificate from file, a PEM file
+// readRootCert reads Barn's root CA certificate from file, a PEM file
 // holding only that certificate.
 func readRootCert(file string) (*x509.Certificate, error) {
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("Laneway's CA doesn't exist yet")
+		return nil, fmt.Errorf("Barn's CA doesn't exist yet")
 	}
 	if err != nil {
 		return nil, err

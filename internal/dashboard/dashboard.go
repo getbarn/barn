@@ -1,5 +1,5 @@
-// Package dashboard is Laneway's web Dashboard: a page built into the binary,
-// served by the daemon at https://laneway.<Root Domain>, that talks to the same
+// Package dashboard is Barn's web Dashboard: a page built into the binary,
+// served by the daemon at https://barn.<Root Domain>, that talks to the same
 // JSON API as the CLI (package api), mounted under /api.
 //
 // The frontend is plain HTML, CSS and JavaScript modules in static/, with no
@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/capage"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/capage"
 )
 
 //go:embed static

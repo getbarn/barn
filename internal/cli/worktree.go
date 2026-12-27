@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lanewayhq/laneway/internal/api"
+	"github.com/getbarn/barn/internal/api"
 )
 
-// worktreeCommands are the `lane worktree <name>` subcommands.
+// worktreeCommands are the `barn worktree <name>` subcommands.
 var worktreeCommands = map[string]func(ctx context.Context, env Env, args []string) error{
 	"add":    runWorktreeAdd,
 	"alias":  runWorktreeAlias,
@@ -17,11 +17,11 @@ var worktreeCommands = map[string]func(ctx context.Context, env Env, args []stri
 
 func runWorktree(ctx context.Context, env Env, args []string) error {
 	if len(args) == 0 {
-		return usageError{"missing subcommand; use `lane worktree add <name>`, `lane worktree ready`, `lane worktree alias <name>` or `lane worktree remove [name]`"}
+		return usageError{"missing subcommand; use `barn worktree add <name>`, `barn worktree ready`, `barn worktree alias <name>` or `barn worktree remove [name]`"}
 	}
 	run, ok := worktreeCommands[args[0]]
 	if !ok {
-		return usageError{fmt.Sprintf("unknown subcommand %q; use `lane worktree add <name>`, `lane worktree ready`, `lane worktree alias <name>` or `lane worktree remove [name]`", args[0])}
+		return usageError{fmt.Sprintf("unknown subcommand %q; use `barn worktree add <name>`, `barn worktree ready`, `barn worktree alias <name>` or `barn worktree remove [name]`", args[0])}
 	}
 	return run(ctx, env, args[1:])
 }
@@ -35,7 +35,7 @@ func runWorktreeAlias(ctx context.Context, env Env, args []string) error {
 		return parseFlags(fs, args)
 	}
 	if fs.NArg() == 0 {
-		return usageError{"missing the Alias name, such as `lane worktree alias api-v2`"}
+		return usageError{"missing the Alias name, such as `barn worktree alias api-v2`"}
 	}
 	name := fs.Arg(0)
 	if err := parseFlags(fs, fs.Args()[1:]); err != nil {

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // servicesStack is a test Recipe, detected by a `services-stack` file, that
@@ -34,7 +34,7 @@ func TestServicesMergeByEngineLaterLayersPinningTheVersion(t *testing.T) {
 
 	res := mustResolveFixture(t, "services-layers", servicesStack{})
 	if want := []recipe.Service{{Engine: "redis", Version: "7.4"}}; !reflect.DeepEqual(res.Services, want) {
-		t.Errorf("Services = %+v, want laneway.local.toml's %+v", res.Services, want)
+		t.Errorf("Services = %+v, want barn.local.toml's %+v", res.Services, want)
 	}
 }
 
@@ -67,7 +67,7 @@ func TestServicesConfigWrittenAsALayerResolvesToItself(t *testing.T) {
 
 func TestInvalidServicesConfigNamesTheFileAndTheKey(t *testing.T) {
 	for _, tc := range []struct{ toml, want string }{
-		{"[services]\nmemcached = \"1.6\"", `services.memcached: Laneway has no Service "memcached"; the Services are mailpit, mariadb, mysql, postgres, redis`},
+		{"[services]\nmemcached = \"1.6\"", `services.memcached: Barn has no Service "memcached"; the Services are mailpit, mariadb, mysql, postgres, redis`},
 		{"[services]\nredis = \"\"", `services.redis must be a version, such as "7" or "7.2", not ""`},
 		{"[services]\nredis = \"7 latest\"", `services.redis must be a version`},
 		{"[services]\nredis = 7", "services.redis"},
@@ -75,11 +75,11 @@ func TestInvalidServicesConfigNamesTheFileAndTheKey(t *testing.T) {
 	} {
 		// Whether a Service's Engine exists is checked once the Engines
 		// are known, when the layer is resolved.
-		l, err := config.ParseLayer("/code/shop/laneway.toml", []byte(tc.toml))
+		l, err := config.ParseLayer("/code/shop/barn.toml", []byte(tc.toml))
 		if err == nil {
 			_, err = recipe.Resolve(recipe.Input{Engines: firstPartyEngines(), Dir: t.TempDir(), Layers: []config.Layer{l}})
 		}
-		if err == nil || !strings.Contains(err.Error(), "/code/shop/laneway.toml") || !strings.Contains(err.Error(), tc.want) {
+		if err == nil || !strings.Contains(err.Error(), "/code/shop/barn.toml") || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one naming the file and %q", tc.toml, err, tc.want)
 		}
 	}

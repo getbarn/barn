@@ -5,14 +5,14 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/config"
+	"github.com/getbarn/barn/internal/config"
 )
 
-// Machine-wide Plugins (ADR-0007): added with `lane plugin add --global`,
+// Machine-wide Plugins (ADR-0007): added with `barn plugin add --global`,
 // such as one that notifies the developer's phone when a Worktree is Ready.
 // Its hooks fire in the Projects that turn it on in the developer's own
 // config: the global config's plugins (every Project) or a Project's
-// laneway.local.toml. A committed laneway.toml can never turn one on, so a
+// barn.local.toml. A committed barn.toml can never turn one on, so a
 // teammate's config can't run code across all of a developer's Projects.
 
 // AddGlobal is AddFrom for a machine-wide Plugin.
@@ -34,11 +34,11 @@ func (h *Host) turnedOn(layers []config.Layer) ([]string, error) {
 		p, ok := h.lookup(name)
 		switch {
 		case !ok:
-			return nil, fmt.Errorf("%s: plugins names %s, but no Plugin %s is installed; add it with `lane plugin add --global <dir|github.com/<owner>/<repo>>`, or remove it from plugins",
+			return nil, fmt.Errorf("%s: plugins names %s, but no Plugin %s is installed; add it with `barn plugin add --global <dir|github.com/<owner>/<repo>>`, or remove it from plugins",
 				h.opts.GlobalConfig, name, name)
 		case !p.Global:
 			return nil, fmt.Errorf("%s: plugins names %s, but Plugin %s wasn't added with --global, so it can't be turned on in every Project; "+
-				"add it again with `lane plugin add --global %s`, or name it in one Project's %s instead", h.opts.GlobalConfig, name, name, p.Source, config.LocalFileName)
+				"add it again with `barn plugin add --global %s`, or name it in one Project's %s instead", h.opts.GlobalConfig, name, name, p.Source, config.LocalFileName)
 		}
 		on[name] = true
 	}
@@ -47,7 +47,7 @@ func (h *Host) turnedOn(layers []config.Layer) ([]string, error) {
 			p, ok := h.lookup(name)
 			switch {
 			case !ok:
-				return nil, fmt.Errorf("%s: plugins names %s, but no Plugin %s is installed; add it with `lane plugin add <dir|github.com/<owner>/<repo>>`, or remove it from plugins",
+				return nil, fmt.Errorf("%s: plugins names %s, but no Plugin %s is installed; add it with `barn plugin add <dir|github.com/<owner>/<repo>>`, or remove it from plugins",
 					l.Source, name, name)
 			case p.Global && !l.Personal():
 				return nil, fmt.Errorf("%s: plugins names %s, a machine-wide Plugin, which only your own config can turn on, never a committed %s; "+

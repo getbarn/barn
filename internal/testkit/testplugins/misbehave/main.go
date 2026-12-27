@@ -1,5 +1,5 @@
 // Command misbehave is a test Plugin whose Recipe does what the Project's
-// misbehave file says, to test how Laneway contains a Plugin:
+// misbehave file says, to test how Barn contains a Plugin:
 //
 //   - "hang": never answers
 //   - "fail": writes to stderr and exits with status 3

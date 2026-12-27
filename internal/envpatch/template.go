@@ -8,7 +8,7 @@ import (
 )
 
 // Variables are the names a template can use as {name}, besides the Service
-// variables of the Engines Laneway can run (engine.Set.Variables, such as
+// variables of the Engines Barn can run (engine.Set.Variables, such as
 // {redis_port}), which only have values in Worktrees whose config uses the
 // Service. Every Worktree has a value for each, except {db}, which only
 // Worktrees of a Project with a database have, {db_host} and the other
@@ -32,7 +32,7 @@ var Variables = []string{
 var placeholder = regexp.MustCompile(`\{\{|\}\}|\{([a-z][a-z0-9_]*)\}`)
 
 // CheckTemplate reports whether template only uses Variables and
-// serviceVars, the Service variables of the Engines Laneway can run.
+// serviceVars, the Service variables of the Engines Barn can run.
 func CheckTemplate(template string, serviceVars []string) error {
 	_, err := expand(template, func(name string) (string, error) {
 		if !slices.Contains(Variables, name) && !slices.Contains(serviceVars, name) {

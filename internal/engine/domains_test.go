@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/engine"
 )
 
 const storeManifest = `
@@ -48,8 +48,8 @@ func TestTheFirstServiceDomainsURLIsTheEnginesEndpointVariable(t *testing.T) {
 	if !slices.Contains(m.Variables(), "store_endpoint") {
 		t.Fatalf("variables %q, want store_endpoint among them", m.Variables())
 	}
-	if got := m.Endpoint("laneway.localhost"); got != "https://s3.laneway.localhost" {
-		t.Fatalf("endpoint %q, want https://s3.laneway.localhost", got)
+	if got := m.Endpoint("barn.localhost"); got != "https://s3.barn.localhost" {
+		t.Fatalf("endpoint %q, want https://s3.barn.localhost", got)
 	}
 
 	plain, err := engine.Parse("cache.toml", []byte(cacheManifest+cacheReady))
@@ -72,7 +72,7 @@ data_dir = "/data"
 
 const cacheReady = "\n[[ready]]\nkind = \"redis-ping\"\n"
 
-func TestAServiceDomainLanewayCannotServeIsRefusedSayingWhy(t *testing.T) {
+func TestAServiceDomainBarnCannotServeIsRefusedSayingWhy(t *testing.T) {
 	domain := func(label string, port int) string {
 		return fmt.Sprintf("\n[[domains]]\nlabel = %q\nport = %d\n", label, port)
 	}

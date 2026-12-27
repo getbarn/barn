@@ -14,10 +14,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/detect"
+	"github.com/getbarn/barn/internal/detect"
 )
 
-// APIVersion is the Plugin API version this Laneway speaks. Until Laneway
+// APIVersion is the Plugin API version this Barn speaks. Until Barn
 // 1.0 only this version is accepted, and it may change freely (ADR-0007).
 const APIVersion = 1
 
@@ -46,7 +46,7 @@ type Manifest struct {
 	Recipes []RecipeDecl `json:"recipes,omitempty"`
 	// Integrations are the Integrations it adds.
 	Integrations []IntegrationDecl `json:"integrations,omitempty"`
-	// Commands are the commands it adds, run as `lane <plugin> <command>`.
+	// Commands are the commands it adds, run as `barn <plugin> <command>`.
 	Commands []CommandDecl `json:"commands,omitempty"`
 	// EngineFiles are the Engines it adds: Engine manifests (TOML, read by
 	// engine.Parse), relative to its directory. An Engine needs no module.
@@ -55,7 +55,7 @@ type Manifest struct {
 	// Dashboard (see dashboard.go).
 	Dashboard Dashboard `json:"dashboard,omitzero"`
 	// Generators are the Generators it adds, run in this order by
-	// `lane generate <plugin>`.
+	// `barn generate <plugin>`.
 	Generators []GeneratorDecl `json:"generators,omitempty"`
 	// Hooks are the lifecycle events it hooks, from Events. Its module
 	// answers a hook call for each with effects.
@@ -74,7 +74,7 @@ type RecipeDecl struct {
 
 // Capabilities are what a Plugin may do, shown to the developer before it's
 // added: the kinds of effect it may return, and the hosts its HTTP effects
-// may reach. Laneway refuses any effect it doesn't declare.
+// may reach. Barn refuses any effect it doesn't declare.
 type Capabilities struct {
 	// Effects are the effect kinds it may return, from EffectKinds.
 	Effects []string `json:"effects,omitempty"`
@@ -82,10 +82,10 @@ type Capabilities struct {
 	HTTP []string `json:"http,omitempty"`
 }
 
-// Effect kinds a Plugin's hooks and commands may return, which Laneway
+// Effect kinds a Plugin's hooks and commands may return, which Barn
 // applies under its usual rules. There is no Process effect: a Plugin adds
 // Processes with the config its Recipes and Integrations return, which
-// Laneway keeps running and restarts as the config changes.
+// Barn keeps running and restarts as the config changes.
 const (
 	EffectEnv     = "env"
 	EffectExec    = "exec"
@@ -104,7 +104,7 @@ var EffectKinds = map[string]string{
 }
 
 // name is what Plugin and Recipe names look like: they become directory
-// names and, later, `lane <plugin>` commands.
+// names and, later, `barn <plugin>` commands.
 var name = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // checkNames checks the names of what a manifest declares under field,
@@ -160,7 +160,7 @@ func LoadManifest(dir string) (Manifest, error) {
 
 // parseManifest decodes and checks a manifest. The Plugin API version is
 // checked first, since a manifest for another version may have keys this
-// Laneway doesn't know.
+// Barn doesn't know.
 func parseManifest(data []byte) (Manifest, error) {
 	var head struct {
 		Name       string `json:"name"`
@@ -171,12 +171,12 @@ func parseManifest(data []byte) (Manifest, error) {
 	}
 	switch {
 	case head.APIVersion == 0:
-		return Manifest{}, fmt.Errorf("api_version isn't set; set it to the Plugin API version the Plugin targets (this Laneway speaks %d)", APIVersion)
+		return Manifest{}, fmt.Errorf("api_version isn't set; set it to the Plugin API version the Plugin targets (this Barn speaks %d)", APIVersion)
 	case head.APIVersion > APIVersion:
-		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Laneway speaks only version %d; "+
-			"update Laneway, or use a release of %s built for Plugin API %d", head.Name, head.APIVersion, APIVersion, head.Name, APIVersion)
+		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Barn speaks only version %d; "+
+			"update Barn, or use a release of %s built for Plugin API %d", head.Name, head.APIVersion, APIVersion, head.Name, APIVersion)
 	case head.APIVersion < APIVersion:
-		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Laneway speaks only version %d; "+
+		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Barn speaks only version %d; "+
 			"use a release of %s built for Plugin API %d", head.Name, head.APIVersion, APIVersion, head.Name, APIVersion)
 	}
 	var m Manifest

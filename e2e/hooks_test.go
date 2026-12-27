@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Hooks through Seam 1, with the hooked test Plugin
@@ -48,7 +48,7 @@ func TestAddingAPluginShowsWhichEventsItHooks(t *testing.T) {
 	assertContains(t, res.Stdout, "hooks Preparing, Ready and Worktree removed")
 }
 
-func TestAPluginHookingAnEventLanewayDoesNotHaveIsRefused(t *testing.T) {
+func TestAPluginHookingAnEventBarnDoesNotHaveIsRefused(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	plugin := withManifest(t, testkit.Plugin(t, "hooked"), `{
@@ -135,7 +135,7 @@ func TestAReadyHookRunsItsCommandsInTheWorktreeOnceItIsReady(t *testing.T) {
 	d := hookedDaemon(t)
 	ran := filepath.Join(gitfixture.TempDir(t), "ran")
 	repo := hookedRepo(t, "hook-ready", hooksJSON(t, map[string]any{"ready": map[string]any{"effects": []any{
-		map[string]any{"kind": "exec", "command": []string{"sh", "-c", "echo {event} {worktree} $(pwd) $LANEWAY_DOMAIN >> " + ran}},
+		map[string]any{"kind": "exec", "command": []string{"sh", "-c", "echo {event} {worktree} $(pwd) $BARN_DOMAIN >> " + ran}},
 	}}}))
 	wt := repo.AddWorktree("feature")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
@@ -176,7 +176,7 @@ func TestAWorktreeRemovedHookRunsItsCommandsInTheMainWorktree(t *testing.T) {
 	d := hookedDaemon(t)
 	ran := filepath.Join(gitfixture.TempDir(t), "ran")
 	repo := hookedRepo(t, "hook-removed", hooksJSON(t, map[string]any{"worktree_removed": map[string]any{"effects": []any{
-		map[string]any{"kind": "exec", "command": []string{"sh", "-c", "echo {event} {worktree} $(pwd) $LANEWAY_WORKTREE_PATH >> " + ran}},
+		map[string]any{"kind": "exec", "command": []string{"sh", "-c", "echo {event} {worktree} $(pwd) $BARN_WORKTREE_PATH >> " + ran}},
 	}}}))
 	wt := repo.AddWorktree("doomed")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
@@ -209,7 +209,7 @@ func TestAnEffectTheManifestDoesNotDeclareIsRefusedWithAWarning(t *testing.T) {
 	res := d.MustRunCLI(repo.Dir, "worktree", "ready")
 
 	assertContains(t, res.Stderr, "warning: Plugin hooked's Preparing hook returned an exec effect, "+
-		"but its manifest doesn't declare it may run commands in Worktrees, so Laneway refused it")
+		"but its manifest doesn't declare it may run commands in Worktrees, so Barn refused it")
 	assertNoFile(t, ran)
 	assertContains(t, readFile(t, filepath.Join(repo.Dir, ".env")), "HOOKED=yes\n")
 }
@@ -220,7 +220,7 @@ func TestAnEnvEffectLeavesKeysTheEnvPatchSetsToIt(t *testing.T) {
 	repo := gitfixture.New(t, "hook-owned").
 		WriteFile(".gitignore", ".env\n").
 		WriteFile("hooked", "").
-		WriteFile("laneway.toml", "[env]\nAPP_URL = \"{url}\"\n").
+		WriteFile("barn.toml", "[env]\nAPP_URL = \"{url}\"\n").
 		WriteFile("hooks.json", `{"preparing": {"effects": [{"kind": "env", "env": {"APP_URL": "https://elsewhere.test", "OTHER": "set"}}]}}`).
 		Commit("a Project whose Env Patch sets APP_URL")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
@@ -273,7 +273,7 @@ func TestAPluginsHooksFireForProjectsThatUseItsEngine(t *testing.T) {
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", plugin)
 	repo := gitfixture.New(t, "hook-engine").
 		WriteFile(".gitignore", ".env\n").
-		WriteFile("laneway.toml", "[services]\nkv = \"1\"\n").
+		WriteFile("barn.toml", "[services]\nkv = \"1\"\n").
 		WriteFile("hooks.json", `{"preparing": {"effects": [{"kind": "env", "env": {"HOOKED": "{project}"}}]}}`).
 		Commit("a Project using the kv Engine")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
@@ -295,7 +295,7 @@ func TestAPluginsHooksDoNotFireForProjectsThatDoNotUseIt(t *testing.T) {
 	// Plugin's Recipe detects.
 	other := gitfixture.New(t, "hook-unused").
 		WriteFile(".gitignore", ".env\n").
-		WriteFile("laneway.toml", "[env]\nAPP_URL = \"{url}\"\n").
+		WriteFile("barn.toml", "[env]\nAPP_URL = \"{url}\"\n").
 		WriteFile("hooks.json", hooks).
 		Commit("a Project not using the hooked Plugin")
 	user := hookedRepo(t, "hook-used", hooks)
@@ -381,7 +381,7 @@ func TestAHooksFileEffectIsMergedIntoTheWorktreesFiles(t *testing.T) {
 
 	notes := readFile(t, filepath.Join(repo.Dir, "NOTES.md"))
 	assertContains(t, notes, "# Notes\n\nmine\n")
-	assertContains(t, lanewayBlock(t, notes), "from the hook")
+	assertContains(t, barnBlock(t, notes), "from the hook")
 }
 
 func TestAPluginDeclaringProcessEffectsIsRefusedSayingHowPluginsAddProcesses(t *testing.T) {

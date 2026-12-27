@@ -5,15 +5,15 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
 // maxCommandOutput is how much of an exec effect's output a Plugin command's
 // result keeps.
 const maxCommandOutput = 1 << 20
 
-// runPluginCommand runs a Plugin's command, `lane <plugin> <command>`, in the
+// runPluginCommand runs a Plugin's command, `barn <plugin> <command>`, in the
 // Worktree req names, and applies the effects it returns, in order. A
 // command that fails, or an effect that does, ends it: the result says why,
 // and what the effects before it did.
@@ -21,11 +21,11 @@ func (d *Daemon) runPluginCommand(ctx context.Context, name, command string, req
 	p, ok := d.plugins.Plugin(name)
 	if !ok {
 		return api.PluginCommandResult{}, &api.Error{Code: api.CodeUnknownPlugin,
-			Message: fmt.Sprintf("no Plugin called %s is installed; `lane plugin list` lists them", name)}
+			Message: fmt.Sprintf("no Plugin called %s is installed; `barn plugin list` lists them", name)}
 	}
 	if !p.HasCommand(command) {
 		return api.PluginCommandResult{}, &api.Error{Code: api.CodeUnknownCommand,
-			Message: fmt.Sprintf("Plugin %s has no command %s; `lane %s --help` lists its commands", name, command, name)}
+			Message: fmt.Sprintf("Plugin %s has no command %s; `barn %s --help` lists its commands", name, command, name)}
 	}
 	dir, err := d.worktreeDir(ctx, req.Dir, req.Worktree)
 	if err != nil {
@@ -51,7 +51,7 @@ func (d *Daemon) runPluginCommand(ctx context.Context, name, command string, req
 		res.Error = err.Error()
 		return res, nil
 	}
-	// The CLI says which Plugin warnings are from (lane <plugin>: warning:).
+	// The CLI says which Plugin warnings are from (barn <plugin>: warning:).
 	t := &effectTarget{plugin: p, project: project, worktree: w, dir: w.dir, source: "Plugin " + p.Name}
 	warn := func(w string) { res.Warnings = append(res.Warnings, w) }
 	for _, e := range checkEffects(t, effects, warn) {

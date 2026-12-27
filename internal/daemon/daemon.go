@@ -1,4 +1,4 @@
-// Package daemon is the long-running Laneway process. It owns the Registry,
+// Package daemon is the long-running Barn process. It owns the Registry,
 // serves the JSON API (see package api) over a Unix socket that only the user
 // can access, runs each Project's Processes and serves them at their Domains
 // through the HTTPS proxy.
@@ -21,23 +21,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/github"
-	"github.com/lanewayhq/laneway/internal/paths"
-	"github.com/lanewayhq/laneway/internal/platform"
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/proxy"
-	"github.com/lanewayhq/laneway/internal/registry"
-	"github.com/lanewayhq/laneway/internal/service"
-	"github.com/lanewayhq/laneway/internal/supervisor"
-	"github.com/lanewayhq/laneway/internal/watcher"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/github"
+	"github.com/getbarn/barn/internal/paths"
+	"github.com/getbarn/barn/internal/platform"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/proxy"
+	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/service"
+	"github.com/getbarn/barn/internal/supervisor"
+	"github.com/getbarn/barn/internal/watcher"
 )
 
 // Config is everything the daemon needs from the outside world. Tests build
-// it through testkit; `lane daemon` builds it from the environment.
+// it through testkit; `barn daemon` builds it from the environment.
 //
 // The spec's Seam 1 swaps exactly three things in tests: the clock, the
 // container engine and the Catalog. Each has a real default filled in by
@@ -58,7 +58,7 @@ type Config struct {
 	// HTTPAddr is where plain HTTP is redirected to HTTPS from,
 	// DefaultHTTPAddr if empty. It must be a loopback address; tests use
 	// port 0. If it can't be bound the daemon logs why and runs without
-	// it (`lane doctor` reports the port's holder).
+	// it (`barn doctor` reports the port's holder).
 	HTTPAddr string
 	// Env is the environment Processes start from, before their Worktree's
 	// Runtimes are resolved into it (package runtimes): its PATH is where
@@ -77,13 +77,13 @@ type Config struct {
 	// DefaultServiceHosts. The first is the host clients are given.
 	ServiceHosts []string
 	// ContainerPrefix starts the names of Services' containers and
-	// volumes; "laneway" if empty.
+	// volumes; "barn" if empty.
 	ContainerPrefix string
 	// Platform tells who holds a port a Service can't listen on. Nil
 	// means the real one for this machine.
 	Platform platform.Platform
 	// DashboardDomain is where the Dashboard is served, overriding
-	// laneway.<Root Domain> (rootdomain.Dashboard). Tests running several
+	// barn.<Root Domain> (rootdomain.Dashboard). Tests running several
 	// daemons at once give each its own, since Caddy's certificate cache is
 	// shared.
 	DashboardDomain string
@@ -95,10 +95,10 @@ type Config struct {
 	// a module takes about a second.
 	PluginCacheDir string
 	// Catalog is where the Catalog is fetched from and the key it must be
-	// signed with; the zero value is Laneway's own (catalog.DefaultURL,
+	// signed with; the zero value is Barn's own (catalog.DefaultURL,
 	// catalog.DefaultKey).
 	Catalog catalog.Location
-	// GitHub is where Plugins added from GitHub (`lane plugin add
+	// GitHub is where Plugins added from GitHub (`barn plugin add
 	// github.com/…`) are downloaded from: github.DefaultURL if empty.
 	// Tests serve their own releases.
 	GitHub string
@@ -163,10 +163,10 @@ type Daemon struct {
 	// (nil if nothing), for Plugin update checks, see updates.go. Guarded
 	// by catalogMu.
 	checked checkedCatalog
-	// lastCatalog is the latest Catalog Laneway has: the last one loaded,
+	// lastCatalog is the latest Catalog Barn has: the last one loaded,
 	// or, until one is, the copy kept or the snapshot. The Plugin Host
 	// reads it, without catalogMu, which a fetch may hold, to tell an
-	// Engine Laneway can fetch from an unknown one (see
+	// Engine Barn can fetch from an unknown one (see
 	// plugin.Options.Catalog).
 	lastCatalog *atomic.Pointer[catalog.Catalog]
 	// pluginsGen counts the Catalog Plugins fetched since the daemon
@@ -180,7 +180,7 @@ type Daemon struct {
 	// made while this daemon ran (see prepareNewBuckets).
 	madeBucketsMu sync.Mutex
 	madeBuckets   map[string][]string
-	// unfetched is why Laneway couldn't fetch the Catalog Plugins each
+	// unfetched is why Barn couldn't fetch the Catalog Plugins each
 	// Linked Project needs when it started, by Project path, until a later
 	// fetch for it succeeds (see startfetch.go).
 	unfetchedMu sync.Mutex
@@ -264,7 +264,7 @@ func Start(cfg Config) (*Daemon, error) {
 	}
 	source := catalog.NewSource(cfg.Catalog, cfg.Paths.Catalog())
 	// Until the Catalog is fetched, the copy kept last time, or else the
-	// snapshot, tells which Engines Laneway can fetch: config resolved
+	// snapshot, tells which Engines Barn can fetch: config resolved
 	// before then, such as a Worktree's setup, already says so.
 	lastCatalog := new(atomic.Pointer[catalog.Catalog])
 	lastCatalog.Store(source.Cached())
@@ -471,7 +471,7 @@ func (d *Daemon) portHolders(port int) string {
 }
 
 // discoverEngine is the container engine found through the platform layer
-// (the same sockets `lane doctor` checks), looked up on first use.
+// (the same sockets `barn doctor` checks), looked up on first use.
 func discoverEngine(env []string) container.Engine {
 	getenv := getenvOf(env)
 	return &container.Discovered{Find: func(ctx context.Context) (string, error) {
@@ -492,7 +492,7 @@ func listen(socket string) (net.Listener, error) {
 	}
 	if conn, err := net.Dial("unix", socket); err == nil {
 		conn.Close()
-		return nil, fmt.Errorf("a Laneway daemon is already running on %s", socket)
+		return nil, fmt.Errorf("a Barn daemon is already running on %s", socket)
 	}
 	// Nothing is listening, so any file left here is a stale socket from a
 	// daemon that didn't shut down cleanly.

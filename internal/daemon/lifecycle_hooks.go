@@ -1,10 +1,10 @@
 package daemon
 
 import (
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/registry"
-	"github.com/lanewayhq/laneway/internal/service"
-	"github.com/lanewayhq/laneway/internal/supervisor"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/service"
+	"github.com/getbarn/barn/internal/supervisor"
 )
 
 // The lifecycle events other than Preparing, Ready and Worktree removed
@@ -21,7 +21,7 @@ func (d *Daemon) projectLinked(p registry.Project) {
 
 // projectUnlinked fires the Unlink hooks of the Project p, which was just
 // Unlinked. It has no setup left to show their warnings, and no .env
-// Laneway manages.
+// Barn manages.
 func (d *Daemon) projectUnlinked(p registry.Project) {
 	o := d.loggedHooks(plugin.EventUnlink, p, d.mainWorktreeRef(p), "the Project was Unlinked")
 	o.wholeProject = true

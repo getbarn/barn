@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // discoveryTimeout is how long a Worktree may take to appear or disappear:
@@ -27,7 +27,7 @@ func worktreeProject(t *testing.T, name string) *gitfixture.Repo {
 	t.Helper()
 	server := testkit.TestServer(t)
 	return gitfixture.New(t, name).
-		WriteFile("laneway.toml", processConfig(server+` --name "$(basename "$(pwd)")"`)).
+		WriteFile("barn.toml", processConfig(server+` --name "$(basename "$(pwd)")"`)).
 		Commit("declare web Process")
 }
 
@@ -233,7 +233,7 @@ func TestEachWorktreeHasItsOwnProcessStatesAndLogs(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "wt-logs").
-		WriteFile("laneway.toml", processConfig(`echo "boot $(basename "$(pwd)")"; exec sleep 600`)).
+		WriteFile("barn.toml", processConfig(`echo "boot $(basename "$(pwd)")"; exec sleep 600`)).
 		Commit("declare web Process")
 	d.MustRunCLI(repo.Dir, "link")
 	wt := repo.AddWorktree("feature-y")

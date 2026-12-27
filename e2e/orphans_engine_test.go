@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // TestOrphansOnARealContainerEngine is the slow tier for Orphans on

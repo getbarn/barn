@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 func TestOpenOpensTheWorktreeDomainInTheBrowser(t *testing.T) {
@@ -34,7 +34,7 @@ func TestOpenOutsideALinkedRepositoryFails(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("open in an unlinked repository succeeded:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "lane link")
+	assertContains(t, res.Stderr, "barn link")
 	if got := d.Platform.OpenedURLs(); len(got) != 0 {
 		t.Fatalf("opened %q, want nothing", got)
 	}

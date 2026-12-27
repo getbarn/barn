@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 func TestStatusWithNoProjects(t *testing.T) {
@@ -33,7 +33,7 @@ func TestProjectsSurviveDaemonRestart(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	shop := gitfixture.New(t, "shop")
-	blog := gitfixture.New(t, "blog-src").WriteFile("laneway.toml", `name = "blog"`).Commit("config")
+	blog := gitfixture.New(t, "blog-src").WriteFile("barn.toml", `name = "blog"`).Commit("config")
 	d.MustRunCLI(shop.Dir, "link")
 	d.MustRunCLI(blog.Dir, "link")
 
@@ -83,7 +83,7 @@ func TestStatusListsWorktreesUnderTheirProjects(t *testing.T) {
 	}
 }
 
-// assertStatusRows checks `lane status` lists exactly rows of (Project, path)
+// assertStatusRows checks `barn status` lists exactly rows of (Project, path)
 // in order, after its header line. Each row's Domain sits between the two,
 // then its setup state, nothing has started them, and each is a main
 // Worktree on the Default Branch.

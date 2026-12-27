@@ -13,17 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/paths"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/paths"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Caddy's in-memory certificate cache is shared by every daemon in the test
 // process, so tests running in parallel must not serve the same Domain: give
 // each test's Project its own name.
 
-// processConfig is a laneway.toml declaring one Primary Process.
+// processConfig is a barn.toml declaring one Primary Process.
 func processConfig(command string) string {
 	return fmt.Sprintf("[processes.web]\ncommand = %q\nprimary = true\n", command)
 }
@@ -33,7 +33,7 @@ func TestLinkedProjectIsServedAtItsDomainOverHTTPS(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	server := testkit.TestServer(t)
 	repo := gitfixture.New(t, "serve-basic").
-		WriteFile("laneway.toml", processConfig(server+" --name web")).
+		WriteFile("barn.toml", processConfig(server+" --name web")).
 		Commit("declare web Process")
 
 	d.MustRunCLI(repo.Dir, "link")
@@ -49,7 +49,7 @@ func TestProcessGetsItsPortThroughPlaceholderAndEnv(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	server := testkit.TestServer(t)
 	repo := gitfixture.New(t, "serve-port").
-		WriteFile("laneway.toml", processConfig(server+" --port={port}")).
+		WriteFile("barn.toml", processConfig(server+" --port={port}")).
 		Commit("declare web Process")
 
 	d.MustRunCLI(repo.Dir, "link")
@@ -65,7 +65,7 @@ func TestProcessGetsAFreshPortOnEveryStart(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	server := testkit.TestServer(t)
 	repo := gitfixture.New(t, "serve-fresh-port").
-		WriteFile("laneway.toml", processConfig(server)).
+		WriteFile("barn.toml", processConfig(server)).
 		Commit("declare web Process")
 	d.MustRunCLI(repo.Dir, "link")
 	first := d.GetServer("https://serve-fresh-port.localhost/")
@@ -85,7 +85,7 @@ func TestProcessGetsAFreshPortOnEveryStart(t *testing.T) {
 	}
 }
 
-func TestUnknownDomainGetsLanewayNotFoundPage(t *testing.T) {
+func TestUnknownDomainGetsBarnNotFoundPage(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 
@@ -94,9 +94,9 @@ func TestUnknownDomainGetsLanewayNotFoundPage(t *testing.T) {
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404:\n%s", res.StatusCode, res.Body)
 	}
-	assertContains(t, res.Body, "Laneway")
+	assertContains(t, res.Body, "Barn")
 	assertContains(t, res.Body, "serve-nothing-here.localhost")
-	assertContains(t, res.Body, "lane status")
+	assertContains(t, res.Body, "barn status")
 }
 
 func TestProxyForwardsWebSockets(t *testing.T) {
@@ -104,7 +104,7 @@ func TestProxyForwardsWebSockets(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	server := testkit.TestServer(t)
 	repo := gitfixture.New(t, "serve-ws").
-		WriteFile("laneway.toml", processConfig(server)).
+		WriteFile("barn.toml", processConfig(server)).
 		Commit("declare web Process")
 	d.MustRunCLI(repo.Dir, "link")
 
@@ -177,14 +177,14 @@ func nonLoopbackIP(t *testing.T) net.IP {
 func TestDaemonRefusesANonLoopbackProxyAddress(t *testing.T) {
 	t.Parallel()
 	home := gitfixture.TempDir(t)
-	runtimeDir, err := os.MkdirTemp("", "laneway-test-")
+	runtimeDir, err := os.MkdirTemp("", "barn-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(runtimeDir) })
 
 	_, err = daemon.Start(daemon.Config{
-		Paths:     paths.Paths{StateDir: home, Socket: filepath.Join(runtimeDir, "laneway.sock")},
+		Paths:     paths.Paths{StateDir: home, Socket: filepath.Join(runtimeDir, "barn.sock")},
 		ProxyAddr: "0.0.0.0:0",
 	})
 

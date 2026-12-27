@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/dotenv"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/dotenv"
 )
 
 func runLink(ctx context.Context, env Env, args []string) error {
 	fs := newFlags(env, "link")
-	name := fs.String("name", "", "Project name, instead of `name` in laneway.toml or the directory name")
+	name := fs.String("name", "", "Project name, instead of `name` in barn.toml or the directory name")
 	yes := fs.Bool("yes", false, "apply the Env Patch to the Worktrees' .env files without asking")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -37,9 +37,9 @@ func runLink(ctx context.Context, env Env, args []string) error {
 			if !confirm(env, "Apply these changes? [y/N] ") {
 				if len(preview.Fetched) > 0 {
 					return errors.New("the Project wasn't Linked and its env files weren't changed, though the Plugins fetched " +
-						"from the Catalog stay installed; run `lane link --yes` to apply the Env Patch without asking")
+						"from the Catalog stay installed; run `barn link --yes` to apply the Env Patch without asking")
 				}
-				return errors.New("nothing was changed; run `lane link --yes` to apply the Env Patch without asking")
+				return errors.New("nothing was changed; run `barn link --yes` to apply the Env Patch without asking")
 			}
 		}
 		req.Preview = false
@@ -70,7 +70,7 @@ func runLink(ctx context.Context, env Env, args []string) error {
 // warnings.
 func printLinkFetched(env Env, res api.LinkResponse) {
 	for _, w := range res.Warnings {
-		fmt.Fprintf(env.Stderr, "lane link: warning: %s\n", w)
+		fmt.Fprintf(env.Stderr, "barn link: warning: %s\n", w)
 	}
 	for _, p := range res.Fetched {
 		fmt.Fprintf(env.Stdout, "Fetched Plugin %s %s from the Catalog\n", p.Name, p.Version)
@@ -78,7 +78,7 @@ func printLinkFetched(env Env, res api.LinkResponse) {
 }
 
 // printEnvPatch shows how each env file changes, as a diff of the keys
-// Laneway owns.
+// Barn owns.
 func printEnvPatch(w io.Writer, patches []api.EnvFilePatch) {
 	for _, p := range patches {
 		worktree := "the main Worktree"

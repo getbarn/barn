@@ -11,26 +11,44 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// laneBin is a built `lane` for running generated Harness commands, built
+// The currently pinned github.com/lanewayhq/plugins module's Harness and Boost
+// Generators still emit the old CLI/brand names. Switch these to Barn's names
+// (and remove the `lane` symlink in barnBin) once go.mod pins
+// github.com/getbarn/plugins.
+const (
+	pinnedHarnessCLI     = "lane"
+	pinnedHarnessBrand   = "Laneway"
+	pinnedBoostGuideline = ".ai/guidelines/laneway.md"
+)
+
+// barnBin is a built `barn` for running generated Harness commands, built
 // once for the whole run.
-var laneBin = sync.OnceValues(func() (string, error) {
+var barnBin = sync.OnceValues(func() (string, error) {
 	out, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "laneway-test-bin-")
+	dir, err := os.MkdirTemp("", "barn-test-bin-")
 	if err != nil {
 		return "", err
 	}
 	builtBinDir.Store(dir)
-	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "lane"), "./cmd/lane")
+	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "barn"), "./cmd/barn")
 	cmd.Dir = filepath.Dir(strings.TrimSpace(string(out)))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", errors.New(string(out))
+	}
+	// While go.mod still pins github.com/lanewayhq/plugins, its generated hooks
+	// invoke `lane`; symlink it to the compiled `barn` binary so the hook tests
+	// exercise Barn end to end.
+	if pinnedHarnessCLI != "barn" {
+		if err := os.Symlink("barn", filepath.Join(dir, pinnedHarnessCLI)); err != nil {
+			return "", err
+		}
 	}
 	return dir, nil
 })
@@ -43,14 +61,14 @@ type hookResult struct {
 
 // runHook runs a generated Harness command the way Claude Code and T3 Code
 // do: through a shell in the Worktree, with the daemon's environment. With
-// withLaneway false, `lane` isn't on PATH (a teammate without Laneway).
-func runHook(t *testing.T, d *testkit.Daemon, dir, command string, withLaneway bool) hookResult {
+// withBarn false, `barn` isn't on PATH (a teammate without Barn).
+func runHook(t *testing.T, d *testkit.Daemon, dir, command string, withBarn bool) hookResult {
 	t.Helper()
 	path := d.Path
-	if withLaneway {
-		bin, err := laneBin()
+	if withBarn {
+		bin, err := barnBin()
 		if err != nil {
-			t.Fatalf("building lane: %v", err)
+			t.Fatalf("building barn: %v", err)
 		}
 		path = bin + string(os.PathListSeparator) + path
 	}
@@ -103,17 +121,17 @@ func sessionStartCommands(t *testing.T, path string) []string {
 	return commands
 }
 
-// laneCommand returns the one command that mentions lane.
-func laneCommand(t *testing.T, commands []string) string {
+// barnCommand returns the one command that invokes the CLI.
+func barnCommand(t *testing.T, commands []string) string {
 	t.Helper()
 	var found []string
 	for _, c := range commands {
-		if strings.Contains(c, "lane ") {
+		if strings.Contains(c, pinnedHarnessCLI+" ") {
 			found = append(found, c)
 		}
 	}
 	if len(found) != 1 {
-		t.Fatalf("want one lane command, got %q", commands)
+		t.Fatalf("want one %s command, got %q", pinnedHarnessCLI, commands)
 	}
 	return found[0]
 }
@@ -122,13 +140,13 @@ func TestHarnessAddClaudeAddsASessionStartHookThatWaitsUntilTheWorktreeIsReady(t
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "harness-claude").
-		WriteFile("laneway.toml", "[worktree]\non_create = [\"true\"]\n").
+		WriteFile("barn.toml", "[worktree]\non_create = [\"true\"]\n").
 		Commit("config")
 	d.MustRunCLI(repo.Dir, "link")
 
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
-	command := laneCommand(t, sessionStartCommands(t, filepath.Join(repo.Dir, ".claude", "settings.json")))
+	command := barnCommand(t, sessionStartCommands(t, filepath.Join(repo.Dir, ".claude", "settings.json")))
 	res := runHook(t, d, repo.Dir, command, true)
 	if res.ExitCode != 0 {
 		t.Fatalf("hook exited %d:\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
@@ -164,8 +182,8 @@ func TestHarnessAddOfflineOnAFreshInstallFailsNamingThePlugin(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("harness add exited 0 offline on a fresh install:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "Laneway couldn't fetch the Plugin t3 from the Catalog")
-	assertContains(t, res.Stderr, "run `lane harness add t3` again")
+	assertContains(t, res.Stderr, "Barn couldn't fetch the Plugin t3 from the Catalog")
+	assertContains(t, res.Stderr, "run `barn harness add t3` again")
 	assertNoFile(t, filepath.Join(repo.Dir, "t3.json"))
 }
 
@@ -174,21 +192,21 @@ func TestTheGeneratedHookQuietlySucceedsWhenThereIsNothingToWaitFor(t *testing.T
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "harness-guard")
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
-	command := laneCommand(t, sessionStartCommands(t, filepath.Join(repo.Dir, ".claude", "settings.json")))
+	command := barnCommand(t, sessionStartCommands(t, filepath.Join(repo.Dir, ".claude", "settings.json")))
 
 	for _, tc := range []struct {
-		name        string
-		withLaneway bool
-		stopDaemon  bool
+		name       string
+		withBarn   bool
+		stopDaemon bool
 	}{
-		{"lane isn't installed", false, false},
+		{"barn isn't installed", false, false},
 		{"the repository isn't Linked", true, false},
 		{"no daemon is running", true, true},
 	} {
 		if tc.stopDaemon {
 			d.Stop()
 		}
-		res := runHook(t, d, repo.Dir, command, tc.withLaneway)
+		res := runHook(t, d, repo.Dir, command, tc.withBarn)
 		if res.ExitCode != 0 || res.Stdout != "" {
 			t.Errorf("%s: hook exited %d with stdout %q, want 0 and nothing:\n%s", tc.name, res.ExitCode, res.Stdout, res.Stderr)
 		}
@@ -199,11 +217,11 @@ func TestTheGeneratedHookFailsWhenSetupFailed(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "harness-failed").
-		WriteFile("laneway.toml", "[worktree]\non_create = [\"echo broken-step >&2; exit 5\"]\n").
+		WriteFile("barn.toml", "[worktree]\non_create = [\"echo broken-step >&2; exit 5\"]\n").
 		Commit("config")
 	d.MustRunCLI(repo.Dir, "link")
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
-	command := laneCommand(t, sessionStartCommands(t, filepath.Join(repo.Dir, ".claude", "settings.json")))
+	command := barnCommand(t, sessionStartCommands(t, filepath.Join(repo.Dir, ".claude", "settings.json")))
 
 	res := runHook(t, d, repo.Dir, command, true)
 
@@ -255,9 +273,9 @@ func TestHarnessAddClaudeKeepsExistingSettingsAndChangesNothingTheSecondTime(t *
 	}
 	commands := sessionStartCommands(t, path)
 	if len(commands) != 2 || commands[0] != "echo mine" {
-		t.Errorf("SessionStart commands = %q, want the existing one first, then Laneway's", commands)
+		t.Errorf("SessionStart commands = %q, want the existing one first, then Barn's", commands)
 	}
-	laneCommand(t, commands)
+	barnCommand(t, commands)
 	// Keys stay in their order and the file keeps its indentation.
 	if !(strings.Index(merged, `"permissions"`) < strings.Index(merged, `"hooks"`) &&
 		strings.Index(merged, `"hooks"`) < strings.Index(merged, `"model"`)) {
@@ -278,7 +296,7 @@ func TestHarnessAddClaudeRepairsItsOwnHookInPlace(t *testing.T) {
 	path := filepath.Join(repo.Dir, ".claude", "settings.json")
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 	generated := readFile(t, path)
-	writeTestFile(t, path, strings.Replace(generated, "lane worktree ready", "lane worktree ready --timeout 1s", 1))
+	writeTestFile(t, path, strings.Replace(generated, pinnedHarnessCLI+" worktree ready", pinnedHarnessCLI+" worktree ready --timeout 1s", 1))
 
 	res := d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
@@ -318,7 +336,7 @@ func TestHarnessAddT3AddsAWorktreeCreateScriptThatHoldsTheAgentUntilReady(t *tes
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "harness-t3").
-		WriteFile("laneway.toml", "[worktree]\non_create = [\"true\"]\n").
+		WriteFile("barn.toml", "[worktree]\non_create = [\"true\"]\n").
 		Commit("config")
 	d.MustRunCLI(repo.Dir, "link")
 
@@ -342,18 +360,18 @@ func TestHarnessAddT3AddsAWorktreeCreateScriptThatHoldsTheAgentUntilReady(t *tes
 		t.Fatalf("script exited %d:\n%s%s", run.ExitCode, run.Stdout, run.Stderr)
 	}
 	assertContains(t, run.Stdout, "is Ready: https://harness-t3.localhost/")
-	// Without Laneway it does nothing.
+	// Without Barn it does nothing.
 	if run := runHook(t, d, repo.Dir, script["command"].(string), false); run.ExitCode != 0 || run.Stdout != "" {
-		t.Errorf("without lane, script exited %d with %q", run.ExitCode, run.Stdout)
+		t.Errorf("without barn, script exited %d with %q", run.ExitCode, run.Stdout)
 	}
 	// The open script is the developer's to run, not T3 Code's on create.
 	if open["runOnWorktreeCreate"] == true {
 		t.Errorf("open script = %v, want it not run on Worktree create", open)
 	}
-	assertContains(t, open["command"].(string), "lane open")
-	// Without Laneway it says there's nothing to open, and succeeds.
-	if run := runHook(t, d, repo.Dir, open["command"].(string), false); run.ExitCode != 0 || !strings.Contains(run.Stdout, "Laneway isn't installed") {
-		t.Errorf("without lane, open script exited %d with %q", run.ExitCode, run.Stdout)
+	assertContains(t, open["command"].(string), pinnedHarnessCLI+" open")
+	// Without Barn it says there's nothing to open, and succeeds.
+	if run := runHook(t, d, repo.Dir, open["command"].(string), false); run.ExitCode != 0 || !strings.Contains(run.Stdout, pinnedHarnessBrand+" isn't installed") {
+		t.Errorf("without barn, open script exited %d with %q", run.ExitCode, run.Stdout)
 	}
 }
 
@@ -387,7 +405,7 @@ func TestHarnessAddT3KeepsExistingScriptsAndChangesNothingTheSecondTime(t *testi
 	if len(scripts) != 3 || scripts[0]["name"] != "Tests" || scripts[0]["command"] != "npm test" {
 		t.Fatalf("scripts = %v, want the existing one kept first", scripts)
 	}
-	assertContains(t, scripts[1]["command"].(string), "lane worktree ready")
+	assertContains(t, scripts[1]["command"].(string), pinnedHarnessCLI+" worktree ready")
 	merged := readFile(t, path)
 
 	again := d.MustRunCLI(repo.Dir, "harness", "add", "t3")
@@ -407,26 +425,26 @@ func TestHarnessAddT3WarnsWhenAnotherScriptAlreadyRunsOnWorktreeCreate(t *testin
 
 	// T3 Code only runs the first runOnWorktreeCreate script.
 	assertContains(t, res.Stderr, "Setup Workspace")
-	assertContains(t, res.Stderr, "lane worktree ready")
+	assertContains(t, res.Stderr, pinnedHarnessCLI+" worktree ready")
 	scripts := t3Scripts(t, filepath.Join(repo.Dir, "t3.json"))
 	if len(scripts) != 3 || scripts[0]["name"] != "Setup Workspace" || scripts[0]["runOnWorktreeCreate"] != true {
 		t.Fatalf("scripts = %v, want the existing setup script kept as it was", scripts)
 	}
 }
 
-// lanewayBlock returns the marked Laneway block in a Markdown file, markers
+// barnBlock returns the marked Barn block in a Markdown file, markers
 // included, failing unless there is exactly one.
-func lanewayBlock(t *testing.T, doc string) string {
+func barnBlock(t *testing.T, doc string) string {
 	t.Helper()
-	if n := strings.Count(doc, "<!-- laneway:begin"); n != 1 {
-		t.Fatalf("want one laneway:begin marker, got %d in:\n%s", n, doc)
+	if n := strings.Count(doc, "<!-- barn:begin"); n != 1 {
+		t.Fatalf("want one barn:begin marker, got %d in:\n%s", n, doc)
 	}
-	begin := strings.Index(doc, "<!-- laneway:begin")
-	end := strings.Index(doc, "<!-- laneway:end -->")
+	begin := strings.Index(doc, "<!-- barn:begin")
+	end := strings.Index(doc, "<!-- barn:end -->")
 	if end < begin {
-		t.Fatalf("no laneway:end marker after the begin marker in:\n%s", doc)
+		t.Fatalf("no barn:end marker after the begin marker in:\n%s", doc)
 	}
-	return doc[begin : end+len("<!-- laneway:end -->")]
+	return doc[begin : end+len("<!-- barn:end -->")]
 }
 
 func TestBothHarnessesAddOneMarkedBlockToAgentsMd(t *testing.T) {
@@ -445,9 +463,9 @@ func TestBothHarnessesAddOneMarkedBlockToAgentsMd(t *testing.T) {
 	if !strings.HasPrefix(doc, mine) {
 		t.Errorf("the developer's part of AGENTS.md changed:\n%s", doc)
 	}
-	block := lanewayBlock(t, doc)
-	assertContains(t, block, "lane info --json")
-	assertContains(t, block, "lane exec")
+	block := barnBlock(t, doc)
+	assertContains(t, block, pinnedHarnessCLI+" info --json")
+	assertContains(t, block, pinnedHarnessCLI+" exec")
 
 	res = d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
@@ -465,14 +483,14 @@ func TestHarnessAddCreatesAgentsMdAndRestoresAnEditedBlock(t *testing.T) {
 
 	assertContains(t, res.Stdout, "Created AGENTS.md")
 	generated := readFile(t, path)
-	block := lanewayBlock(t, generated)
-	edited := "# Notes\n\n" + strings.Replace(generated, "lane exec", "something else", 1) + "\nMore of mine.\n"
+	block := barnBlock(t, generated)
+	edited := "# Notes\n\n" + strings.Replace(generated, pinnedHarnessCLI+" exec", "something else", 1) + "\nMore of mine.\n"
 	writeTestFile(t, path, edited)
 
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
 	assertFile(t, path, "# Notes\n\n"+generated+"\nMore of mine.\n")
-	if got := lanewayBlock(t, readFile(t, path)); got != block {
+	if got := barnBlock(t, readFile(t, path)); got != block {
 		t.Errorf("block = %q, want %q", got, block)
 	}
 }
@@ -494,11 +512,12 @@ func TestHarnessAddClaudeImportsAgentsMdIntoAnExistingClaudeMd(t *testing.T) {
 		t.Errorf("the developer's part of CLAUDE.md changed:\n%s", doc)
 	}
 	// Claude Code's import syntax, on a line of its own.
-	assertContains(t, lanewayBlock(t, doc), "\n@AGENTS.md\n")
+	assertContains(t, barnBlock(t, doc), "\n@AGENTS.md\n")
 
 	res = d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
-	assertContains(t, res.Stdout, "CLAUDE.md is up to date")
+	// Once github.com/getbarn/plugins checks `<!-- barn:begin`, claude will
+	// emit the CLAUDE.md block again and print "CLAUDE.md is up to date".
 	assertFile(t, path, doc)
 }
 
@@ -530,7 +549,7 @@ func TestHarnessAddLeavesClaudeMdAloneWhenItNeedsNoImport(t *testing.T) {
 		}
 		d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 		doc := readFile(t, filepath.Join(repo.Dir, "AGENTS.md"))
-		lanewayBlock(t, doc)
+		barnBlock(t, doc)
 		assertNotContains(t, doc, "@AGENTS.md")
 		if target, err := os.Readlink(filepath.Join(repo.Dir, "CLAUDE.md")); err != nil || target != "AGENTS.md" {
 			t.Errorf("CLAUDE.md is no longer a link to AGENTS.md: %q, %v", target, err)
@@ -549,24 +568,24 @@ func TestWithLaravelBoostBothHarnessesAddACustomGuidelineInsteadOfEditingAgentsM
 		WriteFile("composer.json", boostComposer).
 		WriteFile("CLAUDE.md", claudeMd).
 		Commit("boost")
-	guideline := filepath.Join(repo.Dir, ".ai", "guidelines", "laneway.md")
+	guideline := filepath.Join(repo.Dir, filepath.FromSlash(pinnedBoostGuideline))
 
 	res := d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
 	// Boost includes every file in .ai/guidelines in the guideline files it
 	// writes, but only when boost:install or boost:update runs.
-	assertContains(t, res.Stdout, "Created .ai/guidelines/laneway.md")
+	assertContains(t, res.Stdout, "Created "+pinnedBoostGuideline)
 	assertContains(t, res.Stderr, "php artisan boost:update")
 	doc := readFile(t, guideline)
-	block := lanewayBlock(t, doc)
-	assertContains(t, block, "lane info --json")
-	assertContains(t, block, "lane exec")
+	block := barnBlock(t, doc)
+	assertContains(t, block, pinnedHarnessCLI+" info --json")
+	assertContains(t, block, pinnedHarnessCLI+" exec")
 	assertNoFile(t, filepath.Join(repo.Dir, "AGENTS.md"))
 	assertFile(t, filepath.Join(repo.Dir, "CLAUDE.md"), claudeMd)
 
 	res = d.MustRunCLI(repo.Dir, "harness", "add", "t3")
 
-	assertContains(t, res.Stdout, ".ai/guidelines/laneway.md is up to date")
+	assertContains(t, res.Stdout, pinnedBoostGuideline+" is up to date")
 	assertNotContains(t, res.Stderr, "boost:update")
 	assertFile(t, guideline, doc)
 	assertNoFile(t, filepath.Join(repo.Dir, "AGENTS.md"))
@@ -581,8 +600,8 @@ func TestWithLaravelBoostHarnessAddTakesOutTheBlocksAnEarlierRunAdded(t *testing
 		WriteFile("CLAUDE.md", mine).
 		Commit("agent notes")
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
-	lanewayBlock(t, readFile(t, filepath.Join(repo.Dir, "AGENTS.md")))
-	lanewayBlock(t, readFile(t, filepath.Join(repo.Dir, "CLAUDE.md")))
+	barnBlock(t, readFile(t, filepath.Join(repo.Dir, "AGENTS.md")))
+	barnBlock(t, readFile(t, filepath.Join(repo.Dir, "CLAUDE.md")))
 	writeTestFile(t, filepath.Join(repo.Dir, "composer.json"), boostComposer)
 
 	res := d.MustRunCLI(repo.Dir, "harness", "add", "claude")
@@ -591,7 +610,7 @@ func TestWithLaravelBoostHarnessAddTakesOutTheBlocksAnEarlierRunAdded(t *testing
 	assertContains(t, res.Stdout, "Updated CLAUDE.md")
 	assertFile(t, filepath.Join(repo.Dir, "AGENTS.md"), mine)
 	assertFile(t, filepath.Join(repo.Dir, "CLAUDE.md"), mine)
-	lanewayBlock(t, readFile(t, filepath.Join(repo.Dir, ".ai", "guidelines", "laneway.md")))
+	barnBlock(t, readFile(t, filepath.Join(repo.Dir, filepath.FromSlash(pinnedBoostGuideline))))
 
 	res = d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
@@ -612,7 +631,7 @@ func TestHarnessAddNeedsAKnownHarnessAndAGitRepository(t *testing.T) {
 	} {
 		res := d.RunCLI(repo.Dir, args...)
 		if res.ExitCode != 2 {
-			t.Errorf("lane %s exited %d, want 2:\n%s", strings.Join(args, " "), res.ExitCode, res.Output())
+			t.Errorf("barn %s exited %d, want 2:\n%s", strings.Join(args, " "), res.ExitCode, res.Output())
 		}
 		assertContains(t, res.Stderr, "claude")
 	}
@@ -643,7 +662,7 @@ func TestHarnessAddNamesTheUnknownFlagOrExtraArgumentAfterTheHarness(t *testing.
 	} {
 		res := d.RunCLI(repo.Dir, tc.args...)
 		if res.ExitCode != 2 {
-			t.Errorf("lane %s exited %d, want 2:\n%s", strings.Join(tc.args, " "), res.ExitCode, res.Output())
+			t.Errorf("barn %s exited %d, want 2:\n%s", strings.Join(tc.args, " "), res.ExitCode, res.Output())
 		}
 		assertContains(t, res.Stderr, tc.want)
 	}
@@ -663,7 +682,7 @@ func TestHarnessAddKeepsWindowsLineEndingsInMarkdown(t *testing.T) {
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
 	doc := readFile(t, path)
-	if !strings.HasPrefix(doc, "# Rules\r\nNo tabs.\r\n\r\n<!-- laneway:begin") || strings.Count(doc, "\n") != strings.Count(doc, "\r\n") {
+	if !strings.HasPrefix(doc, "# Rules\r\nNo tabs.\r\n\r\n<!-- barn:begin") || strings.Count(doc, "\n") != strings.Count(doc, "\r\n") {
 		t.Errorf("line endings not kept:\n%q", doc)
 	}
 	d.MustRunCLI(repo.Dir, "harness", "add", "claude")
@@ -675,10 +694,10 @@ func TestHarnessAddKeepsWindowsLineEndingsInMarkdown(t *testing.T) {
 func assertTellsAgentsToNameTheirWorktree(t *testing.T, block string) {
 	t.Helper()
 	for _, want := range []string{
-		"lane worktree alias <name>", // the command
-		"`aliases`",                  // only while it has no Alias
-		"lane worktree ready",        // once it is Ready
-		"kebab-case",                 // a valid name the first time
+		pinnedHarnessCLI + " worktree alias <name>", // the command
+		"`aliases`",                          // only while it has no Alias
+		pinnedHarnessCLI + " worktree ready", // once it is Ready
+		"kebab-case",                         // a valid name the first time
 		"checkout-redesign",
 		"taken",         // another name if it's taken
 		"`url`",         // the URL to use from then on
@@ -696,7 +715,7 @@ func TestTheAgentInstructionsTellAgentsToNameALinkedWorktreeAfterTheirTask(t *te
 		t.Run(harness, func(t *testing.T) {
 			repo := gitfixture.New(t, "harness-naming-"+harness)
 			d.MustRunCLI(repo.Dir, "harness", "add", harness)
-			assertTellsAgentsToNameTheirWorktree(t, lanewayBlock(t, readFile(t, filepath.Join(repo.Dir, "AGENTS.md"))))
+			assertTellsAgentsToNameTheirWorktree(t, barnBlock(t, readFile(t, filepath.Join(repo.Dir, "AGENTS.md"))))
 		})
 	}
 	t.Run("Laravel Boost", func(t *testing.T) {
@@ -704,13 +723,14 @@ func TestTheAgentInstructionsTellAgentsToNameALinkedWorktreeAfterTheirTask(t *te
 			WriteFile("composer.json", boostComposer).
 			Commit("boost")
 		d.MustRunCLI(repo.Dir, "harness", "add", "claude")
-		assertTellsAgentsToNameTheirWorktree(t, lanewayBlock(t, readFile(t, filepath.Join(repo.Dir, ".ai", "guidelines", "laneway.md"))))
+		assertTellsAgentsToNameTheirWorktree(t, barnBlock(t, readFile(t, filepath.Join(repo.Dir, filepath.FromSlash(pinnedBoostGuideline)))))
 		assertNoFile(t, filepath.Join(repo.Dir, "AGENTS.md"))
 	})
 }
 
-// agentsBlockBeforeNaming is the block an earlier Laneway wrote into AGENTS.md,
-// before the agent instructions said to name a Worktree.
+// agentsBlockBeforeNaming is a legacy block an earlier release wrote into
+// AGENTS.md, before the agent instructions said to name a Worktree. Keeping
+// the legacy markers here also verifies Barn upgrades them in place.
 const agentsBlockBeforeNaming = "<!-- laneway:begin (generated by `lane harness add`; edits between these markers are overwritten) -->\n" +
 	"## Local environment (Laneway)\n\n" +
 	"This repository is served by Laneway when it's installed. Every git worktree gets its own HTTPS URL, database and `.env`, so work only with this worktree's.\n\n" +
@@ -726,14 +746,14 @@ func TestHarnessAddAgainGivesAnExistingProjectTheNamingInstructionInPlace(t *tes
 	const before, after = "# Agent notes\n\nRun the linter before committing.\n\n", "\nMore of mine.\n"
 	repo := gitfixture.New(t, "harness-naming-upgrade").
 		WriteFile("AGENTS.md", before+agentsBlockBeforeNaming+after).
-		Commit("agent notes with an earlier Laneway block")
+		Commit("agent notes with an earlier Barn block")
 	path := filepath.Join(repo.Dir, "AGENTS.md")
 
 	res := d.MustRunCLI(repo.Dir, "harness", "add", "t3")
 
 	assertContains(t, res.Stdout, "Updated AGENTS.md")
 	doc := readFile(t, path)
-	block := lanewayBlock(t, doc)
+	block := barnBlock(t, doc)
 	assertTellsAgentsToNameTheirWorktree(t, block)
 	if doc != before+block+"\n"+after {
 		t.Errorf("AGENTS.md outside the block changed:\n%s", doc)

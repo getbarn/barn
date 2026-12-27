@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/client"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/client"
 )
 
-// removeMerged is `lane worktree remove --merged [--all] [--force]`: it
+// removeMerged is `barn worktree remove --merged [--all] [--force]`: it
 // lists every merged, clean, unlocked Worktree of the current Project (of
 // every Project with all), as GET /v1/projects reports them, asks once (unless force) and Removes them. Removing
 // them loses nothing, but a fresh Worktree someone is about to work in is
@@ -94,7 +94,7 @@ func removeMerged(ctx context.Context, env Env, c *client.Client, all, force boo
 		switch {
 		case r.Error != nil:
 			skipped++
-			fmt.Fprintf(env.Stderr, "lane worktree remove: skipped %s: %s\n", who, r.Error.Message)
+			fmt.Fprintf(env.Stderr, "barn worktree remove: skipped %s: %s\n", who, r.Error.Message)
 			continue
 		case r.BranchDeleted:
 			fmt.Fprintf(env.Stdout, "Removed %s and its branch %s\n", who, r.Branch)
@@ -104,7 +104,7 @@ func removeMerged(ctx context.Context, env Env, c *client.Client, all, force boo
 			fmt.Fprintf(env.Stdout, "Removed %s\n", who)
 		}
 		for _, w := range r.Warnings {
-			fmt.Fprintf(env.Stderr, "lane worktree remove: %s\n", w)
+			fmt.Fprintf(env.Stderr, "barn worktree remove: %s\n", w)
 		}
 	}
 	if skipped > 0 {

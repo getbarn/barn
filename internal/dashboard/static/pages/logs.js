@@ -63,7 +63,7 @@ function choose(el, dash) {
     const header = pageHeader("Logs", ["Choose a Worktree to follow its Processes' output."]);
     if (list.projects.length === 0) {
       el.replaceChildren(header, h("div", { class: "body" }, h("p", { class: "empty" },
-        "No Projects are Linked. Run ", h("code", {}, "lane link"), " in a git repository.")));
+        "No Projects are Linked. Run ", h("code", {}, "barn link"), " in a git repository.")));
       return;
     }
     el.replaceChildren(header, h("table", { class: "tbl" },

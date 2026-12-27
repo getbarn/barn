@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Config naming an Engine that isn't installed but is in the Catalog (issue
@@ -15,12 +15,12 @@ import (
 // restarts, or fetching on start would bring the Engine back.
 
 // notInstalled is what a config error says about the Engine name, which
-// the Catalog has but Laneway hasn't installed.
+// the Catalog has but Barn hasn't installed.
 func notInstalled(name string) string {
-	return "the " + name + " Engine isn't installed; run `lane doctor` to fetch it from the Catalog"
+	return "the " + name + " Engine isn't installed; run `barn doctor` to fetch it from the Catalog"
 }
 
-// configError is the Config line `lane info` shows for the Project in dir,
+// configError is the Config line `barn info` shows for the Project in dir,
 // "" if it has none.
 func configError(t *testing.T, d *testkit.Daemon, dir string) string {
 	t.Helper()
@@ -32,7 +32,7 @@ func configError(t *testing.T, d *testkit.Daemon, dir string) string {
 	return ""
 }
 
-func TestAServiceWhoseEngineIsInTheCatalogButNotInstalledSaysToRunLaneDoctor(t *testing.T) {
+func TestAServiceWhoseEngineIsInTheCatalogButNotInstalledSaysToRunBarnDoctor(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(testkit.Plugin(t, "kv"))
@@ -43,17 +43,17 @@ func TestAServiceWhoseEngineIsInTheCatalogButNotInstalledSaysToRunLaneDoctor(t *
 
 	upgrade(t, d)
 
-	want := "laneway.toml: services.kv: " + notInstalled("kv")
-	eventuallyInBackground(t, "lane info to say kv isn't installed", func() bool { return strings.Contains(configError(t, d, repo.Dir), want) })
+	want := "barn.toml: services.kv: " + notInstalled("kv")
+	eventuallyInBackground(t, "barn info to say kv isn't installed", func() bool { return strings.Contains(configError(t, d, repo.Dir), want) })
 
 	cat.Online()
 	d.RunCLI(repo.Dir, "doctor")
 	if line := configError(t, d, repo.Dir); line != "" {
-		t.Fatalf("lane info still has a config error after lane doctor fetched kv:\n%s", line)
+		t.Fatalf("barn info still has a config error after barn doctor fetched kv:\n%s", line)
 	}
 }
 
-func TestADatabaseEngineInTheCatalogButNotInstalledSaysToRunLaneDoctorRatherThanMustBeSqlite(t *testing.T) {
+func TestADatabaseEngineInTheCatalogButNotInstalledSaysToRunBarnDoctorRatherThanMustBeSqlite(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.PublishFirstParty()
@@ -67,14 +67,14 @@ func TestADatabaseEngineInTheCatalogButNotInstalledSaysToRunLaneDoctorRatherThan
 
 	upgrade(t, d)
 
-	want := "laneway.toml: database.engine: " + notInstalled("postgres")
-	eventuallyInBackground(t, "lane info to say postgres isn't installed", func() bool { return strings.Contains(configError(t, d, repo.Dir), want) })
+	want := "barn.toml: database.engine: " + notInstalled("postgres")
+	eventuallyInBackground(t, "barn info to say postgres isn't installed", func() bool { return strings.Contains(configError(t, d, repo.Dir), want) })
 	// The new Worktree is prepared as the daemon starts, before it has
 	// loaded the Catalog, and its setup fails saying so too.
 	assertContains(t, d.RunCLI(wt.Dir, "worktree", "ready").Stderr, want)
 }
 
-func TestARecipeServiceWhoseEngineIsInTheCatalogButNotInstalledSaysToRunLaneDoctor(t *testing.T) {
+func TestARecipeServiceWhoseEngineIsInTheCatalogButNotInstalledSaysToRunBarnDoctor(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.PublishFirstParty()
@@ -90,10 +90,10 @@ func TestARecipeServiceWhoseEngineIsInTheCatalogButNotInstalledSaysToRunLaneDoct
 	d.Start()
 
 	want := "the laravel Recipe (Plugin laravel): services.mailpit: " + notInstalled("mailpit")
-	eventuallyInBackground(t, "lane info to say mailpit isn't installed", func() bool { return strings.Contains(configError(t, d, repo.Dir), want) })
+	eventuallyInBackground(t, "barn info to say mailpit isn't installed", func() bool { return strings.Contains(configError(t, d, repo.Dir), want) })
 }
 
-func TestCommandsReadingConfigWithoutTheDaemonSayToRunLaneDoctorForAnEngineInTheCatalogButNotInstalled(t *testing.T) {
+func TestCommandsReadingConfigWithoutTheDaemonSayToRunBarnDoctorForAnEngineInTheCatalogButNotInstalled(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(testkit.Plugin(t, "kv"))
@@ -104,8 +104,8 @@ func TestCommandsReadingConfigWithoutTheDaemonSayToRunLaneDoctorForAnEngineInThe
 
 	upgrade(t, d)
 
-	want := "laneway.toml: services.kv: " + notInstalled("kv")
+	want := "barn.toml: services.kv: " + notInstalled("kv")
 	assertContains(t, d.RunCLI(repo.Dir, "worktree", "add", "feature").Stderr, want)
-	d.Stop() // so lane init reads config without fetching
+	d.Stop() // so barn init reads config without fetching
 	assertContains(t, d.RunCLI(repo.Dir, "init", "--force").Stderr, want)
 }

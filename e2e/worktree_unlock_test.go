@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // unlockRequest sends POST /v1/worktree/unlock to the Dashboard at dash
@@ -107,7 +107,7 @@ func TestALockedWorktreeIsUnlockedAndRemovedOnlyWhenTheConfirmationSaysSo(t *tes
 	waitForNoWorktree(t, d, "unlock-remove-shop", "feature")
 }
 
-func TestLaneWorktreeRemoveUnlocksALockedWorktreeOnlyWithUnlock(t *testing.T) {
+func TestBarnWorktreeRemoveUnlocksALockedWorktreeOnlyWithUnlock(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo, wt := mergeProject(t, d, "unlock-cli", "feature")
@@ -118,14 +118,14 @@ func TestLaneWorktreeRemoveUnlocksALockedWorktreeOnlyWithUnlock(t *testing.T) {
 		t.Fatalf("removing a locked Worktree without --unlock exited 0:\n%s", res.Output())
 	}
 	assertContains(t, res.Stderr, `Worktree "feature" is locked: an agent is working here`)
-	assertContains(t, res.Stderr, "lane worktree remove --unlock")
+	assertContains(t, res.Stderr, "barn worktree remove --unlock")
 	if _, err := os.Stat(wt.Dir); err != nil {
 		t.Fatalf("the locked Worktree went: %v", err)
 	}
 
 	res = d.RunCLI(repo.Dir, "worktree", "remove", "feature", "--unlock", "--force")
 	if res.ExitCode != 0 {
-		t.Fatalf("lane worktree remove --unlock exited %d:\n%s", res.ExitCode, res.Output())
+		t.Fatalf("barn worktree remove --unlock exited %d:\n%s", res.ExitCode, res.Output())
 	}
 	assertContains(t, res.Stdout, "locked: an agent is working here")
 	assertContains(t, res.Stdout, `Removed Worktree "feature"`)

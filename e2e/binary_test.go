@@ -12,27 +12,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/client"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/client"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// TestBinary drives the compiled `lane` binary end to end: the daemon as a
+// TestBinary drives the compiled `barn` binary end to end: the daemon as a
 // subprocess, and the CLI as separate processes talking to it over its socket.
 func TestBinary(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
-		t.Skip("builds the lane binary")
+		t.Skip("builds the barn binary")
 	}
 	bin := testkit.BuildBinary(t)
 	home := gitfixture.TempDir(t)
-	runtimeDir, err := os.MkdirTemp("", "laneway-test-")
+	runtimeDir, err := os.MkdirTemp("", "barn-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(runtimeDir) })
 	env := append(os.Environ(), "HOME="+home, "XDG_RUNTIME_DIR="+runtimeDir, "XDG_STATE_HOME=")
-	socket := filepath.Join(runtimeDir, "laneway", "laneway.sock")
+	socket := filepath.Join(runtimeDir, "barn", "barn.sock")
 	repo := gitfixture.New(t, "shop")
 
 	startDaemon := func() *exec.Cmd {
@@ -58,24 +58,24 @@ func TestBinary(t *testing.T) {
 			t.Fatalf("socket still exists after shutdown: %v", err)
 		}
 	}
-	lane := func(dir string, args ...string) string {
+	barn := func(dir string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(bin, args...)
 		cmd.Dir = dir
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("lane %v: %v\n%s", args, err, out)
+			t.Fatalf("barn %v: %v\n%s", args, err, out)
 		}
 		return string(out)
 	}
 
 	daemon := startDaemon()
-	assertContains(t, lane(repo.Dir, "link"), `Linked Project "shop"`)
+	assertContains(t, barn(repo.Dir, "link"), `Linked Project "shop"`)
 	stopDaemon(daemon)
 
 	startDaemon()
-	assertStatusRows(t, lane(home, "status"), [][2]string{{"shop", repo.Dir}})
+	assertStatusRows(t, barn(home, "status"), [][2]string{{"shop", repo.Dir}})
 }
 
 func waitForDaemon(t *testing.T, socket string) {
@@ -87,20 +87,20 @@ func waitForDaemon(t *testing.T, socket string) {
 	})
 }
 
-func TestTheLaneBinaryCarriesNoFirstPartyPlugins(t *testing.T) {
+func TestTheBarnBinaryCarriesNoFirstPartyPlugins(t *testing.T) {
 	t.Parallel()
-	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}\t{{join .EmbedFiles \" \"}}", "../cmd/lane").Output()
+	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}\t{{join .EmbedFiles \" \"}}", "../cmd/barn").Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		pkg, embedded, _ := strings.Cut(line, "\t")
-		if strings.HasPrefix(pkg, "github.com/lanewayhq/plugins") {
-			t.Errorf("lane links %s, a first-party Plugin's code", pkg)
+		if strings.HasPrefix(pkg, "github.com/getbarn/plugins") || strings.HasPrefix(pkg, "github.com/lanewayhq/plugins") {
+			t.Errorf("barn links %s, a first-party Plugin's code", pkg)
 		}
 		for _, f := range strings.Fields(embedded) {
 			if strings.HasSuffix(f, ".wasm") || strings.HasSuffix(f, ".wasm.gz") || path.Base(f) == "plugin.json" || strings.HasSuffix(f, ".toml") {
-				t.Errorf("lane embeds %s from %s, a Plugin's module or manifest", f, pkg)
+				t.Errorf("barn embeds %s from %s, a Plugin's module or manifest", f, pkg)
 			}
 		}
 	}

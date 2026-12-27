@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/clock"
+	"github.com/getbarn/barn/internal/clock"
 )
 
 // Tracker decides when one subject is Idle. It is safe for concurrent use.

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/engine"
 )
 
 const searchManifest = `
@@ -58,7 +58,7 @@ func TestAnEngineManifestDescribesItsContainerReadinessAndDatabaseCommands(t *te
 	if got, want := m.ContainerEnv("2.0"), []string{"SEARCH_ENV=development", "SEARCH_USER=admin"}; !slices.Equal(got, want) {
 		t.Fatalf("container env %q, want %q", got, want)
 	}
-	if got, want := m.ContainerCmd("2.0"), []string{"search", "--master-key=laneway", "--tag=v2.0"}; !slices.Equal(got, want) {
+	if got, want := m.ContainerCmd("2.0"), []string{"search", "--master-key=barn", "--tag=v2.0"}; !slices.Equal(got, want) {
 		t.Fatalf("container command %q, want %q", got, want)
 	}
 
@@ -84,7 +84,7 @@ func TestAnEngineManifestDescribesItsContainerReadinessAndDatabaseCommands(t *te
 	if got := m.Expand(db.Clone, map[string]string{"from": "shop", "to": "shop__feature"}); !slices.Equal(got, []string{"search", "copy", "shop", "shop__feature"}) {
 		t.Fatalf("expanded clone command %q", got)
 	}
-	if got := m.Expand(db.List, nil); !slices.Equal(got, []string{"search", "list", "--password=laneway"}) {
+	if got := m.Expand(db.List, nil); !slices.Equal(got, []string{"search", "list", "--password=barn"}) {
 		t.Fatalf("expanded list command %q", got)
 	}
 }
@@ -266,7 +266,7 @@ func TestAnEngineWithoutAMappingRunsItsImageTaggedWithTheVersion(t *testing.T) {
 	}
 }
 
-func TestAManifestLanewayCannotUseIsRefusedSayingWhy(t *testing.T) {
+func TestAManifestBarnCannotUseIsRefusedSayingWhy(t *testing.T) {
 	base := `
 name = "cache"
 default_version = "1"

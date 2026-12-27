@@ -6,26 +6,26 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/envpatch"
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/envpatch"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // When the daemon starts, it fetches the Catalog Plugins its Linked
 // Projects need, as Linking them does (issue #78): an upgrade may have left
-// the installed Plugins behind, such as one to a Laneway whose binary no
+// the installed Plugins behind, such as one to a Barn whose binary no
 // longer carries the first-party ones. It does so in the background, so
 // starting doesn't wait on the network, and then brings the Projects up to
 // date with what it fetched. What it couldn't fetch is a warning on the
 // Project and on each of its Worktrees until a later fetch for the Project
-// succeeds, such as `lane doctor`'s or the next start's.
+// succeeds, such as `barn doctor`'s or the next start's.
 
-// remedyStart is what a warning about Catalog Plugins Laneway couldn't fetch
-// when it started says to do once Laneway can reach the Catalog.
-const remedyStart = "run `lane doctor` in the Project to fetch them; Laneway also tries again when it restarts"
+// remedyStart is what a warning about Catalog Plugins Barn couldn't fetch
+// when it started says to do once Barn can reach the Catalog.
+const remedyStart = "run `barn doctor` in the Project to fetch them; Barn also tries again when it restarts"
 
 // fetchLinkedProjectsPlugins fetches, in the background, the Catalog
 // Plugins each Linked Project needs and doesn't have, loading the Catalog
@@ -69,9 +69,9 @@ func (d *Daemon) retryConfigFailures(p registry.Project) {
 
 // fetchOnStart fetches the Catalog Plugins the Linked Project p needs from
 // cat (see fetchCatalogPluginsFrom) and records what it couldn't fetch. It
-// takes catalogMu for the Project alone, so `lane link` and `lane status`
+// takes catalogMu for the Project alone, so `barn link` and `barn status`
 // don't wait for every Project's downloads, and records the outcome before
-// releasing it, so it can't undo what a fetch right after, such as `lane
+// releasing it, so it can't undo what a fetch right after, such as `barn
 // doctor`'s, records.
 func (d *Daemon) fetchOnStart(ctx context.Context, cat *catalog.Catalog, loadErr error, p registry.Project) {
 	d.catalogMu.Lock()
@@ -84,18 +84,18 @@ func (d *Daemon) fetchOnStart(ctx context.Context, cat *catalog.Catalog, loadErr
 	case err != nil:
 		d.setUnfetched(p.Path, err.Error())
 	case res.unchecked != nil:
-		// Without a Catalog, Laneway can't tell what the Project needs: it
+		// Without a Catalog, Barn can't tell what the Project needs: it
 		// only warns if its config doesn't resolve, and then names the
 		// error, since a missing Plugin may not be why.
 		if _, err := d.plugins.ResolveDir(p.Path); err != nil {
 			d.setUnfetched(p.Path, fmt.Sprintf("its config doesn't resolve, maybe for want of a Plugin from the Catalog, "+
-				"which Laneway has never been able to fetch (%v): %v\nonce Laneway can reach the Catalog, %s",
+				"which Barn has never been able to fetch (%v): %v\nonce Barn can reach the Catalog, %s",
 				res.unchecked, err, remedyStart))
 		}
 	}
 }
 
-// setUnfetched records why Laneway couldn't fetch the Catalog Plugins the
+// setUnfetched records why Barn couldn't fetch the Catalog Plugins the
 // Project at path needs; "" forgets it.
 func (d *Daemon) setUnfetched(path, why string) {
 	d.unfetchedMu.Lock()
@@ -110,7 +110,7 @@ func (d *Daemon) setUnfetched(path, why string) {
 	d.unfetched[path] = why
 }
 
-// unfetchedWarnings are the warnings about Catalog Plugins Laneway couldn't
+// unfetchedWarnings are the warnings about Catalog Plugins Barn couldn't
 // fetch for the Project with a Worktree at dir, its main one's included.
 func (d *Daemon) unfetchedWarnings(dir string) []string {
 	// A copy, so the registry isn't asked with unfetchedMu held.

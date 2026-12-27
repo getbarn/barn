@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/dotenv"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/runtimes"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/dotenv"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/runtimes"
 )
 
 // project writes files (name → content) into a fresh Project directory.
@@ -309,7 +309,7 @@ func TestTheGemfilesRubyFollowsRubyGemsSyntax(t *testing.T) {
 	}
 }
 
-// resolveWithDatabase resolves the Project in dir, whose laneway.toml uses
+// resolveWithDatabase resolves the Project in dir, whose barn.toml uses
 // the database engine, checking the Runtimes found.
 func resolveWithDatabase(t *testing.T, dir, engine string, found ...runtimes.Runtime) recipe.Resolved {
 	t.Helper()
@@ -317,7 +317,7 @@ func resolveWithDatabase(t *testing.T, dir, engine string, found ...runtimes.Run
 	if engine == "sqlite" {
 		toml += "path = \"database/database.sqlite\"\n"
 	}
-	layer, err := config.ParseLayer("laneway.toml", []byte(toml))
+	layer, err := config.ParseLayer("barn.toml", []byte(toml))
 	if err != nil {
 		t.Fatal(err)
 	}

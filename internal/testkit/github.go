@@ -8,13 +8,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/github"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/github"
 )
 
 // WithGitHub makes the daemon download Plugins added from GitHub
-// (`lane plugin add github.com/…`) from url instead of https://github.com,
+// (`barn plugin add github.com/…`) from url instead of https://github.com,
 // as it swaps the Catalog (see WithCatalog). A test daemon without it uses
 // an empty GitHub of its own (see GitHub), so tests never reach the real
 // one.
@@ -73,7 +73,7 @@ func (g *GitHub) Release(t testing.TB, repo, tag, dir string) string {
 
 // ReplaceAfterDownload makes the release tag of repo, once it is next
 // downloaded, become the Plugin in dir: a release moved or replaced between
-// the developer seeing it and Laneway installing it.
+// the developer seeing it and Barn installing it.
 func (g *GitHub) ReplaceAfterDownload(t testing.TB, repo, tag, dir string) {
 	t.Helper()
 	archive, err := catalog.Pack(dir)

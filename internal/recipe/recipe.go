@@ -1,5 +1,5 @@
 // Package recipe is the Recipe Resolver: a pure function from a Project
-// directory and its config layers to everything Laneway runs for the Project.
+// directory and its config layers to everything Barn runs for the Project.
 // The daemon reads config only through it.
 package recipe
 
@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/runtimes"
-	"github.com/lanewayhq/laneway/internal/service"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/runtimes"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // Input is what Resolve works from.
@@ -24,7 +24,7 @@ type Input struct {
 	// Dir is the Project directory Recipes detect from.
 	Dir string
 	// Layers are applied over the Recipe's defaults in order, later
-	// winning: normally laneway.toml, then laneway.local.toml.
+	// winning: normally barn.toml, then barn.local.toml.
 	Layers []config.Layer
 	// Recipes are the candidates; the first one to detect the Project
 	// supplies the defaults.
@@ -32,11 +32,11 @@ type Input struct {
 	// Integrations are the candidates; every one that detects the Project
 	// adds its layer over the Recipe's.
 	Integrations []Integration
-	// Engines are the Engines Laneway can run, which the layers' Services,
+	// Engines are the Engines Barn can run, which the layers' Services,
 	// database engine and Service variables must be among (see
 	// config.Layer.CheckEngines).
 	Engines engine.Set
-	// FetchableEngines are the names of the Engines Laneway hasn't
+	// FetchableEngines are the names of the Engines Barn hasn't
 	// installed but can fetch from the Catalog: config naming one says so,
 	// rather than that the Engine is unknown (see engine.Known).
 	FetchableEngines []string
@@ -75,19 +75,19 @@ type Result struct {
 	// DefaultTestEnv.
 	TestEnv TestEnv
 	// ExportEnv says the stack reads its settings from the environment,
-	// not .env, so the commands Laneway runs in a Worktree get its .env
+	// not .env, so the commands Barn runs in a Worktree get its .env
 	// exported (see Resolved.ExportEnv).
 	ExportEnv bool
 }
 
 // TestEnv is the env file a Project's tests read their settings from, which
-// Laneway patches to point them at the Worktree's Test Database.
+// Barn patches to point them at the Worktree's Test Database.
 type TestEnv struct {
 	// File is the env file's name in the Worktree, such as ".env.testing".
 	File string
 	// Layered means the tests read File over .env, so a File holding only
-	// the Env Patch is complete and Laneway may create it. Otherwise File
-	// replaces .env for the tests, and Laneway only patches one the
+	// the Env Patch is complete and Barn may create it. Otherwise File
+	// replaces .env for the tests, and Barn only patches one the
 	// Worktree has, or a copy of the main Worktree's.
 	Layered bool
 }
@@ -158,7 +158,7 @@ type Resolved struct {
 	// OnRemove are the shell commands run in the main Worktree when a
 	// Worktree is removed, merged like OnCreate.
 	OnRemove []string
-	// WorktreeRoot is where `lane worktree add` creates worktrees, as
+	// WorktreeRoot is where `barn worktree add` creates worktrees, as
 	// configured (maybe relative to the main Worktree); "" means the
 	// default, see DefaultWorktreeRoot.
 	WorktreeRoot string
@@ -171,7 +171,7 @@ type Resolved struct {
 	// (DatabaseService) and database.test is on, or auto and the Recipe
 	// decides so (Result.TestDatabase).
 	TestDatabase bool
-	// TestEnv is the env file the Project's tests read, which Laneway
+	// TestEnv is the env file the Project's tests read, which Barn
 	// points at the Test Database (Result.TestEnv, else DefaultTestEnv).
 	// Zero when TestDatabase is false.
 	TestEnv TestEnv
@@ -182,7 +182,7 @@ type Resolved struct {
 	TestDatabaseWarnings []string
 	// ExportEnv is true when the Recipe says its stack reads settings from
 	// the environment rather than .env (Result.ExportEnv): setup steps,
-	// exec effects and `lane exec` then run with the Worktree's .env
+	// exec effects and `barn exec` then run with the Worktree's .env
 	// exported, as its Processes load it.
 	ExportEnv bool
 	// Warnings are problems that didn't stop resolution, such as unknown
@@ -208,7 +208,7 @@ type Process struct {
 	// StartMode says when the Process runs.
 	StartMode StartMode
 	// StaticDir is the directory, relative to the Worktree, whose existing
-	// files Laneway serves itself instead of sending the request to this
+	// files Barn serves itself instead of sending the request to this
 	// HTTP Process; "" for none.
 	StaticDir string
 }
@@ -227,7 +227,7 @@ const (
 	// Always Processes start with the daemon and are never stopped by
 	// Idle.
 	Always StartMode = "always"
-	// Manual Processes only start through `lane up <process>`.
+	// Manual Processes only start through `barn up <process>`.
 	Manual StartMode = "manual"
 )
 
@@ -316,7 +316,7 @@ func (r Resolved) EnvFor(main bool) map[string]string {
 // database.worktree says otherwise: as a copy of the main Worktree's.
 const DefaultDatabaseMode = "clone"
 
-// Layer is r as a config layer: what `lane init` writes to laneway.toml.
+// Layer is r as a config layer: what `barn init` writes to barn.toml.
 // Every enabled Process is written with its command, the Primary Process is
 // marked explicitly, and disabled Processes stay disabled.
 func (r Resolved) Layer() config.Layer {
@@ -404,7 +404,7 @@ func (r Resolved) Layer() config.Layer {
 	return l
 }
 
-// DefaultWorktreeRoot is where `lane worktree add` creates worktrees unless
+// DefaultWorktreeRoot is where `barn worktree add` creates worktrees unless
 // worktree.root says otherwise: a directory next to the main Worktree named
 // after it, such as ../shop.worktrees for a main Worktree at shop. Worktrees
 // stay out of the repository, so nothing needs ignoring and tools scanning the
@@ -413,7 +413,7 @@ func DefaultWorktreeRoot(mainDir string) string {
 	return filepath.Join(filepath.Dir(mainDir), filepath.Base(mainDir)+".worktrees")
 }
 
-// WorktreeRootOf is the absolute directory `lane worktree add` creates the
+// WorktreeRootOf is the absolute directory `barn worktree add` creates the
 // worktrees of the Project whose main Worktree is mainDir in.
 func (r Resolved) WorktreeRootOf(mainDir string) string {
 	switch {
@@ -430,7 +430,7 @@ func (r Resolved) WorktreeRootOf(mainDir string) string {
 // Integrations', then in.Layers.
 func Resolve(in Input) (Resolved, error) {
 	// A template may use a Bucket another layer declares: one in
-	// laneway.local.toml, say, wired up in laneway.toml.
+	// barn.local.toml, say, wired up in barn.toml.
 	known := engine.Known{Installed: in.Engines, Fetchable: in.FetchableEngines, Buckets: declaredBuckets(in.Layers)}
 	for _, l := range in.Layers {
 		if err := l.CheckEngines(known); err != nil {

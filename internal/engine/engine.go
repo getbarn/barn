@@ -1,12 +1,12 @@
-// Package engine is Laneway's Engines as data (spec #48, ADR-0007): an
-// Engine manifest says everything Laneway needs to run a Service of it and
+// Package engine is Barn's Engines as data (spec #48, ADR-0007): an
+// Engine manifest says everything Barn needs to run a Service of it and
 // make its databases and Buckets, with no code of the Engine's own. Package
 // service runs the container and its readiness probes; packages database
 // and bucket run the database and Bucket commands inside it.
 //
 // Every Engine comes from a Plugin (package plugin), which lists Engine
 // manifests that Parse reads. Even Redis, Mailpit, Postgres and MySQL come
-// from first-party Plugins in the Catalog. Set is the Engines Laneway can
+// from first-party Plugins in the Catalog. Set is the Engines Barn can
 // run.
 package engine
 
@@ -27,13 +27,13 @@ import (
 
 // Password is the shared local password of every Service, so every env file
 // and GUI client uses the same one. A manifest uses it as {password}.
-const Password = "laneway"
+const Password = "barn"
 
 // Manifest is an Engine: a kind of Service, such as Redis. A Service is an
 // Engine at a version.
 //
 // Strings in Env, Command, the readiness probes' commands and the database
-// commands may hold placeholders, which Laneway replaces: {user} (User),
+// commands may hold placeholders, which Barn replaces: {user} (User),
 // {password} (Password), and {version} (the Service's version) in what
 // configures the container; {db}, {from} and {to} in the database commands
 // (see Databases); {bucket} in the Bucket commands (see Buckets). {{ and }}
@@ -71,13 +71,13 @@ type Manifest struct {
 	// Ready are the checks that the Engine is ready for clients, each
 	// tried until it passes, in order, once the container is started.
 	Ready []Probe `toml:"ready" json:"ready"`
-	// Database is how Laneway makes the Engine's databases; nil if a
+	// Database is how Barn makes the Engine's databases; nil if a
 	// Project can't have its database in it.
 	Database *Databases `toml:"database" json:"database,omitempty"`
-	// Bucket is how Laneway makes the Engine's Buckets; nil if a Worktree
+	// Bucket is how Barn makes the Engine's Buckets; nil if a Worktree
 	// can't have a Bucket in it.
 	Bucket *Buckets `toml:"bucket" json:"bucket,omitempty"`
-	// Domains are the Service Domains Laneway serves the Engine's ports at
+	// Domains are the Service Domains Barn serves the Engine's ports at
 	// (see ServiceDomain); the first one's URL is {<engine>_endpoint}.
 	Domains []ServiceDomain `toml:"domains" json:"domains,omitempty"`
 }
@@ -289,7 +289,7 @@ func (m *Manifest) Ports(version string) []int {
 var name = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // Parse reads the Engine manifest data, in TOML, from source (named in
-// errors), and checks that Laneway can run it.
+// errors), and checks that Barn can run it.
 func Parse(source string, data []byte) (*Manifest, error) {
 	var m Manifest
 	md, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&m)
@@ -305,7 +305,7 @@ func Parse(source string, data []byte) (*Manifest, error) {
 	return &m, nil
 }
 
-// check reports the first thing in m Laneway can't use, filling in the
+// check reports the first thing in m Barn can't use, filling in the
 // probes' defaults.
 func (m *Manifest) check() error {
 	switch {
@@ -412,7 +412,7 @@ func checkPlaceholders(key string, args []string, allowed []string) error {
 	for _, arg := range args {
 		for _, m := range placeholder.FindAllStringSubmatch(arg, -1) {
 			if m[1] != "" && !slices.Contains(allowed, m[1]) {
-				return fmt.Errorf("%s uses {%s}, which Laneway doesn't fill in there; it can use {%s} (write {{ for a literal {)",
+				return fmt.Errorf("%s uses {%s}, which Barn doesn't fill in there; it can use {%s} (write {{ for a literal {)",
 					key, m[1], strings.Join(allowed, "}, {"))
 			}
 		}
@@ -420,7 +420,7 @@ func checkPlaceholders(key string, args []string, allowed []string) error {
 	return nil
 }
 
-// Set is the Engines Laneway can run, in the order Names lists them: the
+// Set is the Engines Barn can run, in the order Names lists them: the
 // installed Plugins' (see plugin.Host.Engines). Each has its own name.
 type Set []*Manifest
 

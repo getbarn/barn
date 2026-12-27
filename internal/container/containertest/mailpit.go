@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/container"
+	"github.com/getbarn/barn/internal/container"
 )
 
 // mailbox is the Volume list Mailpit keeps messages in.

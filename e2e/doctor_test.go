@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/platform"
-	"github.com/lanewayhq/laneway/internal/platform/platformtest"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/platform"
+	"github.com/getbarn/barn/internal/platform/platformtest"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 func TestDoctorReportsAHealthySetup(t *testing.T) {
@@ -20,8 +20,8 @@ func TestDoctorReportsAHealthySetup(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	d.MustRunCLI(d.Home, "install")
 	// The in-process daemon is this test process.
-	d.Platform.SetPortHolders(443, platform.Holder{Program: "lane", PID: os.Getpid()})
-	d.Platform.SetPortHolders(80, platform.Holder{Program: "lane", PID: os.Getpid()})
+	d.Platform.SetPortHolders(443, platform.Holder{Program: "barn", PID: os.Getpid()})
+	d.Platform.SetPortHolders(80, platform.Holder{Program: "barn", PID: os.Getpid()})
 	d.Platform.SetContainerEngine(platform.Engine{Name: "podman", Address: "unix:///run/user/1000/podman/podman.sock"})
 	d.Platform.SetMise("2026.10.4 linux-x64")
 
@@ -29,8 +29,8 @@ func TestDoctorReportsAHealthySetup(t *testing.T) {
 
 	assertCheck(t, res.Stdout, "ok", "daemon", "running")
 	assertCheck(t, res.Stdout, "ok", "service", "")
-	assertCheck(t, res.Stdout, "ok", "port 443", "bound by Laneway")
-	assertCheck(t, res.Stdout, "ok", "port 80", "bound by Laneway")
+	assertCheck(t, res.Stdout, "ok", "port 443", "bound by Barn")
+	assertCheck(t, res.Stdout, "ok", "port 80", "bound by Barn")
 	assertCheck(t, res.Stdout, "ok", "port permission", "cap_net_bind_service")
 	assertCheck(t, res.Stdout, "ok", "CA in "+platformtest.LinuxStore, "trusted")
 	assertCheck(t, res.Stdout, "ok", "container engine", "podman")
@@ -66,7 +66,7 @@ func TestDoctorReportsWhatIsNotSetUp(t *testing.T) {
 	assertCheck(t, res.Stdout, "FAIL", "CA in "+platformtest.LinuxStore, "not trusted")
 	assertCheck(t, res.Stdout, "FAIL", "container engine", "")
 	assertCheck(t, res.Stdout, "warn", "mise", "not found")
-	assertContains(t, res.Stdout, "lane install")
+	assertContains(t, res.Stdout, "barn install")
 }
 
 func TestDoctorNamesTheProgramHoldingAPort(t *testing.T) {
@@ -180,7 +180,7 @@ func TestDoctorFallsBackToPathWhenMiseFails(t *testing.T) {
 	assertCheck(t, res.Stdout, "ok", "php", "8.4.0 at "+filepath.Join(d.Bin, "php")+" (from PATH)")
 }
 
-func TestDoctorChecksEveryServicePortIsLaneways(t *testing.T) {
+func TestDoctorChecksEveryServicePortIsBarns(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	d.MustRunCLI(serviceProject(t, "doctor-svc", "redis = \"7\"\nmailpit = \"v1\"", "").Dir, "link")
@@ -191,7 +191,7 @@ func TestDoctorChecksEveryServicePortIsLaneways(t *testing.T) {
 	res := d.RunCLI(d.Home, "doctor")
 
 	assertCheck(t, res.Stdout, "FAIL", "port 6379 (redis:7)", "in use by redis-server (pid 4545)")
-	assertCheck(t, res.Stdout, "ok", "port 1025 (mailpit:v1)", "bound by Laneway")
+	assertCheck(t, res.Stdout, "ok", "port 1025 (mailpit:v1)", "bound by Barn")
 }
 
 func TestDoctorWarnsWhenPHPLacksTheDriverForTheProjectsDatabase(t *testing.T) {
@@ -200,7 +200,7 @@ func TestDoctorWarnsWhenPHPLacksTheDriverForTheProjectsDatabase(t *testing.T) {
 	php := testkit.StubPHP(t, d.Bin, "8.5.0", "Core", "PDO")
 	repo := gitfixture.New(t, "doctor-driver").
 		WriteFile("composer.json", `{"require": {"php": "^8.2"}}`).
-		WriteFile("laneway.toml", "[database]\nengine = \"sqlite\"\npath = \"database/database.sqlite\"\n").
+		WriteFile("barn.toml", "[database]\nengine = \"sqlite\"\npath = \"database/database.sqlite\"\n").
 		Commit("a PHP Project on SQLite")
 
 	res := d.RunCLI(repo.Dir, "doctor")
@@ -216,13 +216,13 @@ func TestDoctorSaysItSkippedTheDatabaseDriverCheckWhenTheConfigCannotBeResolved(
 	testkit.StubPHP(t, d.Bin, "8.5.0", "Core", "PDO")
 	repo := gitfixture.New(t, "doctor-driver-skipped").
 		WriteFile("composer.json", `{"require": {"php": "^8.2"}}`).
-		WriteFile("laneway.toml", "[database]\nengine = \"sqlite\"\npath = 42\n").
+		WriteFile("barn.toml", "[database]\nengine = \"sqlite\"\npath = 42\n").
 		Commit("a PHP Project whose config is broken")
 
 	res := d.RunCLI(repo.Dir, "doctor")
 
 	assertCheck(t, res.Stdout, "warn", "database driver", "skipped: can't resolve the Project's config")
-	assertContains(t, res.Stdout, "laneway.toml")
+	assertContains(t, res.Stdout, "barn.toml")
 }
 
 func TestDoctorUsesReportedListenersWhenSSCannotSeeTheDaemonPID(t *testing.T) {
@@ -244,6 +244,6 @@ func TestDoctorUsesReportedListenersWhenSSCannotSeeTheDaemonPID(t *testing.T) {
 	d.Platform.SetPortHolders(443, platform.Holder{})
 	d.Platform.SetPortHolders(80, platform.Holder{})
 	res := d.RunCLI(d.Home, "doctor")
-	assertCheck(t, res.Stdout, "ok", "port 443", "bound by Laneway")
-	assertCheck(t, res.Stdout, "ok", "port 80", "bound by Laneway")
+	assertCheck(t, res.Stdout, "ok", "port 443", "bound by Barn")
+	assertCheck(t, res.Stdout, "ok", "port 80", "bound by Barn")
 }

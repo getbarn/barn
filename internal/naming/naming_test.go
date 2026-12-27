@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/naming"
+	"github.com/getbarn/barn/internal/naming"
 )
 
 // validBucket is what S3, and RustFS, accept as a Bucket name: lowercase
@@ -142,7 +142,7 @@ func TestProjectsWhoseBucketsWouldBeTheSameClash(t *testing.T) {
 }
 
 // BucketOf knows a Worktree's Buckets by the naming rule alone, the ones
-// its Project declares included, so Laneway can find them in an object
+// its Project declares included, so Barn can find them in an object
 // storage Service's list.
 func TestABucketIsKnownAsAWorktreesByItsNameWhateverItsSuffix(t *testing.T) {
 	long := "add-the-very-long-feature-that-needs-a-long-branch-name-one"

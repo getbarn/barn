@@ -25,7 +25,7 @@ func TestALaravelAppDeclaringRustFSHasItsS3DiskPointedAtEachWorktreesBucket(t *t
 	repo := laravelRepo(t, "lara-rfs").
 		WriteFile(".env.example", laravelEnvExample+laravelS3EnvExample).
 		WriteFile("composer.json", `{"require": {"php": "^8.2", "league/flysystem-aws-s3-v3": "^3.0"}}`+"\n").
-		WriteFile("laneway.toml", `[services]
+		WriteFile("barn.toml", `[services]
 rustfs = "1"
 
 [buckets.public]
@@ -48,8 +48,8 @@ AWS_PUBLIC_BUCKET = "{rustfs_bucket_public}"
 	} {
 		env := filepath.Join(w.dir, ".env")
 		for key, want := range map[string]string{
-			"AWS_ACCESS_KEY_ID":           "laneway",
-			"AWS_SECRET_ACCESS_KEY":       "laneway",
+			"AWS_ACCESS_KEY_ID":           pinnedPluginUser,
+			"AWS_SECRET_ACCESS_KEY":       "barn",
 			"AWS_DEFAULT_REGION":          "us-east-1",
 			"AWS_BUCKET":                  w.bucket,
 			"AWS_ENDPOINT":                "https://s3.lrfs.localhost",
@@ -88,16 +88,16 @@ func TestLinkingALaravelAppDeclaringRustFSWithoutTheS3PackageWarnsAboutIt(t *tes
 	d := rustfsDaemon(t, "lrfs-warn")
 	laravelStubs(t, d)
 	repo := laravelRepo(t, "lara-rfs-warn").
-		WriteFile("laneway.toml", "[services]\nrustfs = \"1\"\n").
+		WriteFile("barn.toml", "[services]\nrustfs = \"1\"\n").
 		Commit("store uploads in S3")
 
 	preview := d.RunCLIWithInput(repo.Dir, "n\n", "link")
 	res := d.MustRunCLI(repo.Dir, "link", "--yes")
 	doctor := d.RunCLI(repo.Dir, "doctor")
 
-	assertContains(t, preview.Stderr, "lane link: warning: ")
+	assertContains(t, preview.Stderr, "barn link: warning: ")
 	assertContains(t, preview.Stderr, flysystemWarning)
-	assertContains(t, res.Stderr, "lane link: warning: ")
+	assertContains(t, res.Stderr, "barn link: warning: ")
 	assertContains(t, res.Stderr, flysystemWarning)
 	assertContains(t, doctor.Stdout, flysystemWarning)
 }

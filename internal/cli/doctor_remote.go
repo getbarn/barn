@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/platform"
-	"github.com/lanewayhq/laneway/internal/rootdomain"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/platform"
+	"github.com/getbarn/barn/internal/rootdomain"
 )
 
 // checkRemoteAccess reports whether other devices should reach the
@@ -26,11 +26,11 @@ func checkRemoteAccess(ctx context.Context, r *report, plat platform.Platform, i
 	}
 	switch {
 	case !custom && len(info.Listen) > 0:
-		r.check(statusWarn, name, fmt.Sprintf("Laneway listens on %s, but the Root Domain is localhost, which every device "+
+		r.check(statusWarn, name, fmt.Sprintf("Barn listens on %s, but the Root Domain is localhost, which every device "+
 			"resolves to itself: other devices can't reach Worktrees by name", listenNames(info)),
-			"set a Root Domain with `lane root-domain set <domain>`, under a domain you own")
+			"set a Root Domain with `barn root-domain set <domain>`, under a domain you own")
 	case custom && len(info.Listen) == 0 && info.ListenError == "":
-		r.check(statusWarn, name, fmt.Sprintf("the Root Domain is %s, but Laneway listens only on loopback: "+
+		r.check(statusWarn, name, fmt.Sprintf("the Root Domain is %s, but Barn listens only on loopback: "+
 			"only this machine reaches Worktrees", info.RootDomain),
 			"add the address your other devices reach this machine on to listen in "+globalConfig+
 				`, such as listen = ["tailscale"]`)
@@ -50,7 +50,7 @@ func checkRemoteAccess(ctx context.Context, r *report, plat platform.Platform, i
 }
 
 // checkWSLFirewall reports whether Windows' Hyper-V firewall lets other
-// devices reach Laneway in WSL2.
+// devices reach Barn in WSL2.
 func checkWSLFirewall(ctx context.Context, r *report, plat platform.Platform) {
 	const name = "Windows firewall"
 	fw, err := plat.WSLFirewall(ctx)
@@ -73,7 +73,7 @@ func checkWSLFirewall(ctx context.Context, r *report, plat platform.Platform) {
 // It hasn't been tried on a machine that needs it: the check by hand
 // (#130) needed no rule, as that machine's firewall let other devices in by
 // default.
-const wslFirewallRule = `New-NetFirewallHyperVRule -Name Laneway -DisplayName "Laneway (HTTP and HTTPS)" -Direction Inbound ` +
+const wslFirewallRule = `New-NetFirewallHyperVRule -Name Barn -DisplayName "Barn (HTTP and HTTPS)" -Direction Inbound ` +
 	`-VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 80,443`
 
 // listenNames are the addresses listen names, as written.
@@ -86,7 +86,7 @@ func listenNames(info api.DaemonInfo) string {
 }
 
 // listenIPs are the IPs of listen's addresses that have one, or, with
-// listening, only of those Laneway listens on now.
+// listening, only of those Barn listens on now.
 func listenIPs(info api.DaemonInfo, listening bool) []netip.Addr {
 	var ips []netip.Addr
 	for _, l := range info.Listen {
@@ -98,7 +98,7 @@ func listenIPs(info api.DaemonInfo, listening bool) []netip.Addr {
 }
 
 // checkRootDomainDNS reports whether names under the Root Domain resolve
-// to an address other devices reach Laneway on: one it listens on beside
+// to an address other devices reach Barn on: one it listens on beside
 // loopback.
 func checkRootDomainDNS(ctx context.Context, r *report, plat platform.Platform, info api.DaemonInfo) {
 	const name = "DNS"
@@ -108,12 +108,12 @@ func checkRootDomainDNS(ctx context.Context, r *report, plat platform.Platform, 
 		for _, n := range dns.failed() {
 			problems = append(problems, n.problem)
 		}
-		r.check(statusFail, name, "names under "+info.RootDomain+" don't reach Laneway: "+strings.Join(problems, "; "),
+		r.check(statusFail, name, "names under "+info.RootDomain+" don't reach Barn: "+strings.Join(problems, "; "),
 			"create the record "+dns.record())
 		return
 	}
 	listened := listenIPs(info, true)
-	// The addresses Laneway listens on, or would, that names resolve to,
+	// The addresses Barn listens on, or would, that names resolve to,
 	// for each name that resolves to none other devices reach.
 	var stuck []netip.Addr
 	onlyLoopback := true
@@ -130,12 +130,12 @@ func checkRootDomainDNS(ctx context.Context, r *report, plat platform.Platform, 
 	}
 	switch {
 	case len(stuck) == 0:
-		r.check(statusOK, name, fmt.Sprintf("names under %s resolve to %s, where Laneway listens", info.RootDomain, dns.resolvedTo()), "")
+		r.check(statusOK, name, fmt.Sprintf("names under %s resolve to %s, where Barn listens", info.RootDomain, dns.resolvedTo()), "")
 	case onlyLoopback:
-		r.check(statusWarn, name, fmt.Sprintf("names under %s resolve to %s, which is loopback: only this machine reaches Laneway there",
+		r.check(statusWarn, name, fmt.Sprintf("names under %s resolve to %s, which is loopback: only this machine reaches Barn there",
 			info.RootDomain, joinAddrs(stuck)), "create the record "+dns.record()+" instead")
 	default:
-		r.check(statusWarn, name, fmt.Sprintf("names under %s resolve to %s, where Laneway isn't listening yet",
+		r.check(statusWarn, name, fmt.Sprintf("names under %s resolve to %s, where Barn isn't listening yet",
 			info.RootDomain, joinAddrs(stuck)), "see the listen lines")
 	}
 }
@@ -145,7 +145,7 @@ func checkRootDomainDNS(ctx context.Context, r *report, plat platform.Platform, 
 func checkListen(r *report, info api.DaemonInfo, globalConfig string) {
 	if info.ListenError != "" {
 		r.check(statusFail, "listen", "can't be read: "+info.ListenError,
-			"fix listen in "+globalConfig+"; until then, Laneway keeps listening where it did")
+			"fix listen in "+globalConfig+"; until then, Barn keeps listening where it did")
 	}
 	for _, l := range info.Listen {
 		name := "listen " + l.Name
@@ -155,7 +155,7 @@ func checkListen(r *report, info api.DaemonInfo, globalConfig string) {
 		}
 		switch {
 		case l.IP == "":
-			fix := "Laneway listens once it has an address"
+			fix := "Barn listens once it has an address"
 			switch {
 			case l.Name != config.ListenTailscale:
 			case strings.Contains(l.Error, "isn't installed"):
@@ -166,11 +166,11 @@ func checkListen(r *report, info api.DaemonInfo, globalConfig string) {
 			r.check(statusFail, name, "no address: "+l.Error, fix)
 		case !l.Listening:
 			r.check(statusFail, name, "not listened on: "+l.Error,
-				"check that "+l.IP+" is up on this machine (`ip addr`); Laneway keeps trying")
+				"check that "+l.IP+" is up on this machine (`ip addr`); Barn keeps trying")
 		case l.Error != "":
 			r.check(statusWarn, name, listened+" for HTTPS, but not plain HTTP: "+l.Error,
 				"other devices can't open the CA page (http://"+rootdomain.Dashboard(info.RootDomain)+"/ca) there; "+
-					"free port 80 on "+l.IP+", and Laneway keeps trying")
+					"free port 80 on "+l.IP+", and Barn keeps trying")
 		default:
 			r.check(statusOK, name, listened, "")
 		}

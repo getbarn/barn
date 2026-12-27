@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/registry"
-	"github.com/lanewayhq/laneway/internal/service"
+	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/service"
 )
 
 func TestAServiceRecordedWithAPortAbove65535GetsAFreshPortWhileOthersKeepTheirs(t *testing.T) {
-	// Laneway once gave a version of an Engine with a high standard port,
+	// Barn once gave a version of an Engine with a high standard port,
 	// such as rustfs's 9000, a port above 65535, which no Service can
 	// listen on.
 	path := filepath.Join(t.TempDir(), "registry.json")

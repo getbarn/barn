@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // redis74 is Redis 7.4 by digest (its multi-platform index), so the slow
@@ -45,7 +45,7 @@ func TestAMappedVersionMovesToItsNewImageWithItsDataOnARealContainerEngine(t *te
 			d.MustRunCLI(serviceProject(t, "versions-real-"+name, `redis = "7"`, "").Dir, "link")
 
 			c := dialRedis(t, d, 6379)
-			c.do("AUTH", "laneway")
+			c.do("AUTH", "barn")
 			if got := c.do("SET", "greeting", "hello"); got != "+OK" {
 				t.Fatalf("SET = %q", got)
 			}
@@ -60,7 +60,7 @@ func TestAMappedVersionMovesToItsNewImageWithItsDataOnARealContainerEngine(t *te
 			assertContains(t, d.MustRunCLI(d.Home, "plugin", "update", "redis", "--yes").Stdout, "→ 99.0.0")
 
 			c = dialRedis(t, d, 6379)
-			c.do("AUTH", "laneway")
+			c.do("AUTH", "barn")
 			if got := c.do("GET", "greeting"); got != "hello" {
 				t.Fatalf("GET after the update = %q, want the hello written before it", got)
 			}

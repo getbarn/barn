@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // waitForMerge waits until GET /v1/projects reports a merge status for the
@@ -203,7 +203,7 @@ func TestRemoveMergedTakesNoNameNorDeleteBranchAndAllNeedsMerged(t *testing.T) {
 	} {
 		res := d.RunCLI(repo.Dir, args...)
 		if res.ExitCode != 2 {
-			t.Errorf("lane %v exited %d, want 2 (usage):\n%s", args, res.ExitCode, res.Output())
+			t.Errorf("barn %v exited %d, want 2 (usage):\n%s", args, res.ExitCode, res.Output())
 		}
 	}
 	assertKept(t, d, "bulk-usage", "done", wt.Dir)

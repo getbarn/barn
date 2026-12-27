@@ -90,7 +90,7 @@ export default {
       project = p;
       if (!p) {
         el.replaceChildren(pageHeader(name), h("div", { class: "body" }, h("p", { class: "empty" },
-          "No Project named ", h("strong", {}, name), " is Linked. Run ", h("code", {}, "lane link"),
+          "No Project named ", h("strong", {}, name), " is Linked. Run ", h("code", {}, "barn link"),
           " in its git repository, or go back to the ", h("a", { href: "/" }, "Overview"), ".")));
         return;
       }
@@ -109,7 +109,7 @@ export default {
       loadRecipe(p);
       header.replaceChildren(projectHeader(p));
       // Problems with the whole Project, such as Catalog Plugins it needs
-      // that Laneway couldn't fetch when it started.
+      // that Barn couldn't fetch when it started.
       warnings.replaceChildren(...(p.warnings ?? []).map((w) => h("p", { class: "warning" }, "warning: ", w)),
         staleEnvKeys(p));
       counts.replaceChildren(...tabs.map((t) => tabButton(t, p.worktrees.filter(t.has).length)));
@@ -410,7 +410,7 @@ async function unlink(dash, p) {
   const ok = await dash.confirm({
     title: `Unlink ${p.name}?`,
     body: [
-      `Laneway stops its Worktrees and forgets its Domains (${p.worktrees.map((w) => w.domain).filter(Boolean).join(", ")}).`,
+      `Barn stops its Worktrees and forgets its Domains (${p.worktrees.map((w) => w.domain).filter(Boolean).join(", ")}).`,
       "Its databases and Buckets become Orphans and are dropped in 24 hours unless you link it again. Files, including .env, are left alone.",
     ],
     action: "Unlink",
@@ -498,7 +498,7 @@ function readiness(s) {
 
 // staleEnvKeys warns about the env file keys of p's Worktrees whose values
 // still name .localhost or the previous Root Domain, by Worktree and file.
-// Laneway only changes the Env Patch's keys, so the developer has to.
+// Barn only changes the Env Patch's keys, so the developer has to.
 function staleEnvKeys(p) {
   const items = p.worktrees.flatMap((w) => {
     const byFile = new Map();
@@ -514,7 +514,7 @@ function staleEnvKeys(p) {
   }
   return h("div", { class: "warning stale-env" },
     h("p", {}, "warning: these env keys still name .localhost or the previous Root Domain. ",
-      "Laneway only changes the keys in the Env Patch, so change these to the Worktree's URLs:"),
+      "Barn only changes the keys in the Env Patch, so change these to the Worktree's URLs:"),
     h("ul", {}, ...items));
 }
 
@@ -536,7 +536,7 @@ function failure(s) {
     h("div", { class: "pad" },
       s.error ? h("p", {}, s.error) : "",
       s.output?.length ? h("pre", {}, s.output.join("\n")) : "",
-      h("p", {}, "Fix it, then run ", h("code", {}, "lane worktree ready --retry"), " in the Worktree.")));
+      h("p", {}, "Fix it, then run ", h("code", {}, "barn worktree ready --retry"), " in the Worktree.")));
 }
 
 // mergeStatus is how the Worktree's work stands against the Default

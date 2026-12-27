@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/engine"
 )
 
 // Commands are the Bucket commands of a Service's Engine, run in the
@@ -34,7 +34,7 @@ func (c Commands) Exists(ctx context.Context, name string) (bool, error) {
 }
 
 // Create creates the Bucket name, empty and private. If ctx ends while the
-// command runs, Laneway stops waiting but the command runs on in the
+// command runs, Barn stops waiting but the command runs on in the
 // container.
 func (c Commands) Create(ctx context.Context, name string) error {
 	_, err := c.run(ctx, "create", c.Engine.Bucket.Create, "bucket", name)
@@ -57,7 +57,7 @@ type Access struct {
 	Origins []string
 }
 
-// origin is what an origin Laneway allows looks like: one that is safe in
+// origin is what an origin Barn allows looks like: one that is safe in
 // a script and a CORS configuration as it is.
 var origin = regexp.MustCompile(`^https://[a-z0-9.-]+(:[0-9]+)?$`)
 
@@ -66,7 +66,7 @@ var origin = regexp.MustCompile(`^https://[a-z0-9.-]+(:[0-9]+)?$`)
 func (c Commands) Configure(ctx context.Context, name string, access Access) error {
 	for _, o := range access.Origins {
 		if !origin.MatchString(o) {
-			return fmt.Errorf("%q isn't an origin Laneway allows CORS from: only https:// and a host", o)
+			return fmt.Errorf("%q isn't an origin Barn allows CORS from: only https:// and a host", o)
 		}
 	}
 	values := map[string]string{"public": strconv.FormatBool(access.Public), "origins": strings.Join(access.Origins, " ")}
@@ -103,7 +103,7 @@ func (c Commands) List(ctx context.Context) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
-// safeName is what a Bucket name Laneway made looks like (see
+// safeName is what a Bucket name Barn made looks like (see
 // naming.BucketName), which the manifest's commands put into URLs and shell
 // scripts as it is.
 var safeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
@@ -122,7 +122,7 @@ func (c Commands) runWith(ctx context.Context, op string, cmd []string, values m
 	}
 	for i := 0; i+1 < len(names); i += 2 {
 		if !safeName.MatchString(names[i+1]) || strings.HasPrefix(names[i+1], "xn--") {
-			return "", fmt.Errorf("%q isn't a Bucket name Laneway makes: only lowercase letters, digits and -, 3 to 63 of them", names[i+1])
+			return "", fmt.Errorf("%q isn't a Bucket name Barn makes: only lowercase letters, digits and -, 3 to 63 of them", names[i+1])
 		}
 		values[names[i]] = names[i+1]
 	}
@@ -150,7 +150,7 @@ func (e *CommandError) Error() string {
 	return fmt.Sprintf("%s's %s command exited with status %d: %s", e.Engine, e.Op, e.ExitCode, e.Message)
 }
 
-// Source is what a Worktree's Bucket starts as when Laneway makes it.
+// Source is what a Worktree's Bucket starts as when Barn makes it.
 type Source struct {
 	// Main is the main Worktree's Bucket, which the Bucket starts as a
 	// copy of; "" for the main Worktree's own Bucket, which starts empty.
@@ -160,7 +160,7 @@ type Source struct {
 	// empty instead, with a warning.
 	Limit config.Size
 	// Setting says how to raise Limit, for that warning, such as
-	// "raise bucket_copy_limit in laneway.toml".
+	// "raise bucket_copy_limit in barn.toml".
 	Setting string
 }
 

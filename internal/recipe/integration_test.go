@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // fixtureIntegration is a test Integration that detects every Project
@@ -22,7 +22,7 @@ func (i fixtureIntegration) Defaults(dir string) (config.Layer, error) {
 	return config.ParseLayer("the "+i.name+" Integration", []byte(i.toml))
 }
 
-// resolveIntegrations resolves a Project whose laneway.toml is committed
+// resolveIntegrations resolves a Project whose barn.toml is committed
 // ("" for none) with the fixture-stack Recipe and the given Integrations.
 func resolveIntegrations(t *testing.T, committed string, integrations ...recipe.Integration) (recipe.Resolved, error) {
 	t.Helper()
@@ -69,7 +69,7 @@ func TestTwoIntegrationsSettingTheSameKeyIsAnErrorNamingBoth(t *testing.T) {
 	}
 }
 
-func TestLanewayTomlSettlesTwoIntegrationsSettingTheSameKey(t *testing.T) {
+func TestBarnTomlSettlesTwoIntegrationsSettingTheSameKey(t *testing.T) {
 	res, err := resolveIntegrations(t, "[env]\nNODE_ENV = \"production\"\n",
 		fixtureIntegration{"alpha", "[env]\nNODE_ENV = \"development\"\n"},
 		fixtureIntegration{"beta", "[env]\nNODE_ENV = \"test\"\n"})
@@ -78,7 +78,7 @@ func TestLanewayTomlSettlesTwoIntegrationsSettingTheSameKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := res.Env["NODE_ENV"]; got != "production" {
-		t.Errorf("NODE_ENV = %q, want laneway.toml's production", got)
+		t.Errorf("NODE_ENV = %q, want barn.toml's production", got)
 	}
 }
 

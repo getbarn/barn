@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Engine Plugins through Seam 1: the kv test Plugin
@@ -39,13 +39,13 @@ func TestAServiceOfAPluginsEngineStartsOnItsFirstConnectionAndStopsWhenIdle(t *t
 	}
 
 	c := dialRedis(t, d, 7379)
-	if got := c.do("AUTH", "laneway"); got != "+OK" {
+	if got := c.do("AUTH", "barn"); got != "+OK" {
 		t.Fatalf("AUTH = %q, want +OK", got)
 	}
 	if got := c.do("PING"); got != "+PONG" {
 		t.Fatalf("PING = %q, want +PONG", got)
 	}
-	if !d.Engine.IsRunning("laneway-kv-1") {
+	if !d.Engine.IsRunning("barn-kv-1") {
 		t.Fatalf("the kv container isn't running: %v", d.Engine.Containers())
 	}
 	c.conn.Close()
@@ -55,7 +55,7 @@ func TestAServiceOfAPluginsEngineStartsOnItsFirstConnectionAndStopsWhenIdle(t *t
 	}
 	clk.Advance(15 * time.Minute)
 	waitForServiceState(t, d, "kv", "1", "idle")
-	if d.Engine.IsRunning("laneway-kv-1") {
+	if d.Engine.IsRunning("barn-kv-1") {
 		t.Fatal("the kv container is still running after its idle timeout")
 	}
 }
@@ -69,7 +69,7 @@ func TestAPluginsEnginesServiceVariablesAreEnvPatchVariables(t *testing.T) {
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 
 	env := readFile(t, filepath.Join(repo.Dir, ".env"))
-	for _, line := range []string{"KV_HOST=" + d.ServiceHost(), "KV_PORT=7379", "KV_PASSWORD=laneway"} {
+	for _, line := range []string{"KV_HOST=" + d.ServiceHost(), "KV_PORT=7379", "KV_PASSWORD=barn"} {
 		assertContains(t, env, line+"\n")
 	}
 }
@@ -122,7 +122,7 @@ func TestAPluginsEngineIsStillKnownAfterTheDaemonRestarts(t *testing.T) {
 	d.Restart()
 
 	c := dialRedis(t, d, 7379)
-	if got := c.do("AUTH", "laneway"); got != "+OK" {
+	if got := c.do("AUTH", "barn"); got != "+OK" {
 		t.Fatalf("AUTH after a restart = %q, want +OK", got)
 	}
 	assertContains(t, d.MustRunCLI(repo.Dir, "info").Stdout, "kv")

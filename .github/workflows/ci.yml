@@ -71,5 +71,5 @@ jobs:
         run: sudo apparmor_parser -R /etc/apparmor.d/usr.bin.pasta
       - name: Slow tier (Postgres, MySQL, Redis, Mailpit on Docker and Podman)
         env:
-          LANEWAY_SLOW: '1'
+          BARN_SLOW: '1'
         run: go test -count=1 -v -run RealContainerEngine ./e2e

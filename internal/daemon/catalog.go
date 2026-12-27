@@ -9,18 +9,18 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/envpatch"
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/envpatch"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // fetchCatalogPlugins installs the Catalog Plugins the Project in dir needs
-// and doesn't have yet, each at its latest release for this Laneway's Plugin
+// and doesn't have yet, each at its latest release for this Barn's Plugin
 // API version (spec #48, ADR-0007): the Plugins its config names (see
-// namedplugins.go); a Recipe that detects it, if no Recipe Laneway has does;
+// namedplugins.go); a Recipe that detects it, if no Recipe Barn has does;
 // each Integration that detects it; and the Engines its config names. Only
 // Catalog Plugins are fetched this way: config naming any other fails,
 // saying to add it by hand.
@@ -28,9 +28,9 @@ import (
 // A Catalog that can't be fetched falls back to the copy kept last time;
 // with neither, nothing is fetched and the Project resolves with what is
 // installed, with a warning (unchecked says why). A Catalog that is refused (its signature
-// isn't Laneway's) is reported in warnings. It fails, naming them, if a
+// isn't Barn's) is reported in warnings. It fails, naming them, if a
 // Plugin the Project needs can't be fetched, such as when offline; remedy is
-// what that says to do once Laneway can reach the Catalog, such as
+// what that says to do once Barn can reach the Catalog, such as
 // remedyLink.
 func (d *Daemon) fetchCatalogPlugins(ctx context.Context, dir, remedy string) (catalogFetched, error) {
 	d.catalogMu.Lock()
@@ -45,8 +45,8 @@ func (d *Daemon) fetchCatalogPlugins(ctx context.Context, dir, remedy string) (c
 }
 
 // remedyLink is what a command fetching a Project's Catalog Plugins says to
-// do once Laneway can reach the Catalog.
-const remedyLink = "run `lane link` again"
+// do once Barn can reach the Catalog.
+const remedyLink = "run `barn link` again"
 
 // fetchCatalogPluginsFrom is fetchCatalogPlugins with the Catalog cat
 // loaded already (nil if it couldn't be; loadErr says why). The caller holds
@@ -63,12 +63,12 @@ func (d *Daemon) fetchCatalogPluginsFrom(ctx context.Context, cat *catalog.Catal
 		if len(named) > 0 {
 			return res, uncheckedNamedError(named, loadErr, remedy)
 		}
-		// Without a Catalog, Laneway can't tell which of its Plugins
+		// Without a Catalog, Barn can't tell which of its Plugins
 		// detect the Project, so it can't name them: it says so.
 		res.unchecked = loadErr
-		res.warnings = append(res.warnings, fmt.Sprintf("Laneway has never been able to fetch the Catalog (%v), "+
+		res.warnings = append(res.warnings, fmt.Sprintf("Barn has never been able to fetch the Catalog (%v), "+
 			"so it couldn't fetch any Plugin from it this Project needs, such as its Recipe; "+
-			"once Laneway can reach the Catalog, %s", loadErr, remedy))
+			"once Barn can reach the Catalog, %s", loadErr, remedy))
 		return res, nil
 	}
 	f := catalogFetch{d: d, ctx: ctx, latest: latestAllowed(cat, d.pins(dir)), failed: map[string]error{}}
@@ -83,7 +83,7 @@ func (d *Daemon) fetchCatalogPluginsFrom(ctx context.Context, cat *catalog.Catal
 		case ok:
 			f.fetch(p.name)
 		case slices.ContainsFunc(cat.Plugins, func(c catalog.Plugin) bool { return c.Name == p.name }):
-			f.failed[p.name] = fmt.Errorf("%s: no release in the Catalog is allowed by its version pins and speaks this Laneway's Plugin API", p.name)
+			f.failed[p.name] = fmt.Errorf("%s: no release in the Catalog is allowed by its version pins and speaks this Barn's Plugin API", p.name)
 		default:
 			notInCatalog = append(notInCatalog, p)
 		}
@@ -147,7 +147,7 @@ func (r catalogFetched) explain(err error) string {
 	if r.unchecked == nil {
 		return err.Error()
 	}
-	return fmt.Sprintf("%v\n(Laneway couldn't check the Catalog for Plugins this Project needs: %v)", err, r.unchecked)
+	return fmt.Sprintf("%v\n(Barn couldn't check the Catalog for Plugins this Project needs: %v)", err, r.unchecked)
 }
 
 // anyDetects reports whether one of recipes detects the Project in dir.
@@ -165,7 +165,7 @@ type catalogFetch struct {
 	d   *Daemon
 	ctx context.Context
 	// latest are the releases of the Catalog Plugins not installed, by
-	// name: each Plugin's latest for this Laneway.
+	// name: each Plugin's latest for this Barn.
 	latest  map[string]catalog.Release
 	fetched []plugin.Plugin
 	failed  map[string]error // by Plugin name
@@ -279,14 +279,14 @@ func (f *catalogFetch) enginePlugins(dir string) []string {
 }
 
 // error names the Plugins that couldn't be fetched, and why, and what to
-// do once Laneway can reach the Catalog at url: remedy.
+// do once Barn can reach the Catalog at url: remedy.
 func (f *catalogFetch) error(url, remedy string) error {
 	names := slices.Sorted(maps.Keys(f.failed))
 	var b strings.Builder
-	fmt.Fprintf(&b, "this Project needs Plugins from the Catalog that Laneway couldn't fetch: %s", strings.Join(names, ", "))
+	fmt.Fprintf(&b, "this Project needs Plugins from the Catalog that Barn couldn't fetch: %s", strings.Join(names, ", "))
 	for _, name := range names {
 		fmt.Fprintf(&b, "\n  %v", f.failed[name])
 	}
-	fmt.Fprintf(&b, "\nonce Laneway can reach the Catalog (%s), %s", url, remedy)
+	fmt.Fprintf(&b, "\nonce Barn can reach the Catalog (%s), %s", url, remedy)
 	return &api.Error{Code: api.CodePluginsUnavailable, Message: b.String()}
 }

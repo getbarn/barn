@@ -16,45 +16,45 @@ type Paths struct {
 	Socket string
 	// ConfigDir holds the global config file.
 	ConfigDir string
-	// CacheDir holds what Laneway can make again, such as compiled Plugin
+	// CacheDir holds what Barn can make again, such as compiled Plugin
 	// modules.
 	CacheDir string
 }
 
 // FromEnv resolves Paths from environment variables read through getenv:
 //
-//   - state:  $XDG_STATE_HOME/laneway, else $HOME/.local/state/laneway
-//   - socket: $XDG_RUNTIME_DIR/laneway/laneway.sock, else <state>/run/laneway.sock
-//   - config: $XDG_CONFIG_HOME/laneway, else $HOME/.config/laneway
-//   - cache:  $XDG_CACHE_HOME/laneway, else $HOME/.cache/laneway, else <state>/cache
+//   - state:  $XDG_STATE_HOME/barn, else $HOME/.local/state/barn
+//   - socket: $XDG_RUNTIME_DIR/barn/barn.sock, else <state>/run/barn.sock
+//   - config: $XDG_CONFIG_HOME/barn, else $HOME/.config/barn
+//   - cache:  $XDG_CACHE_HOME/barn, else $HOME/.cache/barn, else <state>/cache
 func FromEnv(getenv func(string) string) (Paths, error) {
 	home := getenv("HOME")
 	stateHome := getenv("XDG_STATE_HOME")
 	if stateHome == "" {
 		if home == "" {
-			return Paths{}, errors.New("cannot find Laneway's state directory: neither XDG_STATE_HOME nor HOME is set")
+			return Paths{}, errors.New("cannot find Barn's state directory: neither XDG_STATE_HOME nor HOME is set")
 		}
 		stateHome = filepath.Join(home, ".local", "state")
 	}
-	p := Paths{StateDir: filepath.Join(stateHome, "laneway")}
+	p := Paths{StateDir: filepath.Join(stateHome, "barn")}
 	if configHome := getenv("XDG_CONFIG_HOME"); configHome != "" {
-		p.ConfigDir = filepath.Join(configHome, "laneway")
+		p.ConfigDir = filepath.Join(configHome, "barn")
 	} else if home != "" {
-		p.ConfigDir = filepath.Join(home, ".config", "laneway")
+		p.ConfigDir = filepath.Join(home, ".config", "barn")
 	}
 	switch cacheHome := getenv("XDG_CACHE_HOME"); {
 	case cacheHome != "":
-		p.CacheDir = filepath.Join(cacheHome, "laneway")
+		p.CacheDir = filepath.Join(cacheHome, "barn")
 	case home != "":
-		p.CacheDir = filepath.Join(home, ".cache", "laneway")
+		p.CacheDir = filepath.Join(home, ".cache", "barn")
 	default:
 		p.CacheDir = filepath.Join(p.StateDir, "cache")
 	}
 
 	if runtimeDir := getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
-		p.Socket = filepath.Join(runtimeDir, "laneway", "laneway.sock")
+		p.Socket = filepath.Join(runtimeDir, "barn", "barn.sock")
 	} else {
-		p.Socket = filepath.Join(p.StateDir, "run", "laneway.sock")
+		p.Socket = filepath.Join(p.StateDir, "run", "barn.sock")
 	}
 	return p, nil
 }
@@ -64,14 +64,14 @@ func (p Paths) Registry() string {
 	return filepath.Join(p.StateDir, "registry.json")
 }
 
-// CertStorage is the directory the proxy keeps Laneway's local CA and every
+// CertStorage is the directory the proxy keeps Barn's local CA and every
 // issued certificate in.
 func (p Paths) CertStorage() string {
 	return filepath.Join(p.StateDir, "certs")
 }
 
-// CARootCert is Laneway's local root CA certificate (PEM), the one file a
-// browser or client needs to trust Laneway's Domains.
+// CARootCert is Barn's local root CA certificate (PEM), the one file a
+// browser or client needs to trust Barn's Domains.
 func (p Paths) CARootCert() string {
 	return filepath.Join(p.CertStorage(), "pki", "authorities", "local", "root.crt")
 }
@@ -104,12 +104,12 @@ func (p Paths) Plugins() string {
 }
 
 // PluginCache is the directory Plugins' compiled WASM modules are kept in,
-// so a module is compiled once, not every time Laneway starts.
+// so a module is compiled once, not every time Barn starts.
 func (p Paths) PluginCache() string {
 	return filepath.Join(p.CacheDir, "plugins")
 }
 
-// Catalog is the directory the last Catalog Laneway verified is kept in,
+// Catalog is the directory the last Catalog Barn verified is kept in,
 // so it still knows what Projects need when it can't reach the Catalog.
 func (p Paths) Catalog() string {
 	return filepath.Join(p.StateDir, "catalog")

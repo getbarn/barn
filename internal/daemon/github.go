@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/github"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/github"
 )
 
 // pluginSource makes source, where a Plugin is added from, a directory to

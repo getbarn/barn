@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
+	"github.com/getbarn/barn/internal/api"
 )
 
-// runWorktreeRemove is `lane worktree remove [name] [--delete-branch]
+// runWorktreeRemove is `barn worktree remove [name] [--delete-branch]
 // [--unlock] [--force]`: Remove a linked Worktree (the current one unless
 // name names another) after saying what would be lost. A locked Worktree
 // (`git worktree lock`, which agents and harnesses use while they work in
@@ -53,9 +53,9 @@ func runWorktreeRemove(ctx context.Context, env Env, args []string) error {
 	case *merged && *deleteBranch:
 		return usageError{"--merged removes merged Worktrees, whose branches are deleted anyway, so it takes no --delete-branch"}
 	case *merged && *unlock:
-		return usageError{"--merged leaves locked Worktrees alone, so it takes no --unlock; Remove each with `lane worktree remove <name> --unlock`"}
+		return usageError{"--merged leaves locked Worktrees alone, so it takes no --unlock; Remove each with `barn worktree remove <name> --unlock`"}
 	case *all && !*merged:
-		return usageError{"--all goes with --merged: `lane worktree remove --merged --all`"}
+		return usageError{"--all goes with --merged: `barn worktree remove --merged --all`"}
 	}
 	c, err := apiClient(env)
 	if err != nil {
@@ -121,7 +121,7 @@ func runWorktreeRemove(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "Removed %s\n", who)
 	}
 	for _, w := range res.Warnings {
-		fmt.Fprintf(env.Stderr, "lane worktree remove: %s\n", w)
+		fmt.Fprintf(env.Stderr, "barn worktree remove: %s\n", w)
 	}
 	return nil
 }

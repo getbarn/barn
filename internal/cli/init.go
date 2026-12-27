@@ -10,15 +10,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
-// runInit writes the resolved config to laneway.toml at the root of the
+// runInit writes the resolved config to barn.toml at the root of the
 // current Worktree. It works on files only, so it needs the daemon only to
 // fetch the Catalog Plugins the Project needs, as Linking it would; without
-// the daemon it uses the Plugins installed. laneway.local.toml is left out:
+// the daemon it uses the Plugins installed. barn.local.toml is left out:
 // personal overrides don't belong in the committed file.
 func runInit(ctx context.Context, env Env, args []string) error {
 	flags := newFlags(env, "init")
@@ -28,14 +28,14 @@ func runInit(ctx context.Context, env Env, args []string) error {
 	}
 	checkout, err := gitrepo.Resolve(ctx, env.Dir)
 	if errors.Is(err, gitrepo.ErrNotGitRepo) {
-		return fmt.Errorf("%s is not inside a git repository; run `lane init` from a git repository", env.Dir)
+		return fmt.Errorf("%s is not inside a git repository; run `barn init` from a git repository", env.Dir)
 	}
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(checkout.Dir, config.FileName)
 
-	command := "lane init"
+	command := "barn init"
 	if *force {
 		command += " --force"
 	}
@@ -53,7 +53,7 @@ func runInit(ctx context.Context, env Env, args []string) error {
 	committed, err := config.LoadLayer(path)
 	switch {
 	case err == nil && !*force:
-		return fmt.Errorf("%s already exists; run `lane init --force` to replace it with the resolved config", path)
+		return fmt.Errorf("%s already exists; run `barn init --force` to replace it with the resolved config", path)
 	case err == nil:
 		in.Layers = append(in.Layers, committed)
 	case !errors.Is(err, fs.ErrNotExist):
@@ -67,8 +67,8 @@ func runInit(ctx context.Context, env Env, args []string) error {
 		fmt.Fprintf(env.Stderr, "warning: %s (left out of the new file)\n", w)
 	}
 	if res.Recipe == "" && !daemon {
-		fmt.Fprintf(env.Stderr, "warning: no Recipe detects this Project, and Laneway isn't running to fetch one from the Catalog; "+
-			"start it (`lane install`) and run `lane init --force` to write the Recipe's defaults\n")
+		fmt.Fprintf(env.Stderr, "warning: no Recipe detects this Project, and Barn isn't running to fetch one from the Catalog; "+
+			"start it (`barn install`) and run `barn init --force` to write the Recipe's defaults\n")
 	}
 
 	var buf bytes.Buffer
@@ -84,7 +84,7 @@ func runInit(ctx context.Context, env Env, args []string) error {
 }
 
 func writeInitHeader(buf *bytes.Buffer, res recipe.Resolved) {
-	fmt.Fprintf(buf, "# Laneway config for this Project, written by `lane init`.\n")
+	fmt.Fprintf(buf, "# Barn config for this Project, written by `barn init`.\n")
 	var from []string
 	if res.Recipe != "" {
 		from = append(from, "the "+res.Recipe+" Recipe's")

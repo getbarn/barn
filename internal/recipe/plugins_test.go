@@ -4,16 +4,16 @@ import (
 	"os"
 	"sync"
 
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // noPlugins is a Plugin Host with no Plugins installed, as on a fresh
 // machine.
 var noPlugins = sync.OnceValue(func() *plugin.Host {
-	dir, err := os.MkdirTemp("", "laneway-recipe-test-")
+	dir, err := os.MkdirTemp("", "barn-recipe-test-")
 	if err != nil {
 		panic(err)
 	}
@@ -24,8 +24,8 @@ var noPlugins = sync.OnceValue(func() *plugin.Host {
 	return h
 })
 
-// resolveFromConfig resolves the Project in dir from its laneway.toml and
-// laneway.local.toml, as the daemon does once the first-party Engine Plugins
+// resolveFromConfig resolves the Project in dir from its barn.toml and
+// barn.local.toml, as the daemon does once the first-party Engine Plugins
 // its config names are fetched.
 func resolveFromConfig(dir string) (recipe.Resolved, error) {
 	return noPlugins().ResolveDirAssuming(dir, firstPartyEngines())

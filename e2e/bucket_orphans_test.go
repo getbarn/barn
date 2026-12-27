@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // A removed Worktree's Buckets become Orphans like its databases (ADR-0008),
@@ -71,7 +71,7 @@ func TestEveryBucketTheProjectHasDeclaredIsARemovedWorktreesOrphanButNoHandMadeO
 	d.MustRunCLI(wt.Dir, "worktree", "ready")
 	// It declares them no longer, but the Buckets made while it did are
 	// still its own.
-	repo.WriteFile("laneway.toml", "[services]\nobjects = \"1\"\n")
+	repo.WriteFile("barn.toml", "[services]\nobjects = \"1\"\n")
 	// A Project named like bo-rule's Bucket "public", with a Worktree of
 	// the same name, whose private Bucket is bo-rule-public--feature.
 	other := serviceProject(t, "bo-rule-public", `objects = "1"`, "")

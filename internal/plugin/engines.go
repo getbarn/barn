@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/engine"
 )
 
 // Engines from Plugins (spec #48): a Plugin's manifest lists Engine
@@ -58,7 +58,7 @@ func readEngines(fsys fs.FS, dir string, m Manifest) ([]*engine.Manifest, error)
 	return engines, nil
 }
 
-// Engines are every Engine Laneway can run: the installed Plugins', by
+// Engines are every Engine Barn can run: the installed Plugins', by
 // Plugin name.
 func (h *Host) Engines() engine.Set {
 	var set engine.Set

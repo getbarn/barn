@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
 // listPlugins is the body of GET /v1/plugins: the installed Plugins, each
@@ -64,7 +64,7 @@ func (d *Daemon) addPlugin(ctx context.Context, req api.AddPluginRequest) (api.A
 	p, old, err := d.plugins.AddPreviewed(src, source, req.Global, req.Digest)
 	if errors.Is(err, plugin.ErrChanged) {
 		return api.AddPluginResponse{}, &api.Error{Code: api.CodeSourceChanged,
-			Message: fmt.Sprintf("%s changed since it was shown, so nothing was added; run `lane plugin add %s` again to see what it has now", source, source)}
+			Message: fmt.Sprintf("%s changed since it was shown, so nothing was added; run `barn plugin add %s` again to see what it has now", source, source)}
 	}
 	if err != nil {
 		return api.AddPluginResponse{}, &api.Error{Code: api.CodeInvalidPlugin, Message: err.Error()}

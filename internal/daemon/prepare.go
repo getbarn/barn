@@ -10,13 +10,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/dotenv"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/proxy"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
-	"github.com/lanewayhq/laneway/internal/runtimes"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/dotenv"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/proxy"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/runtimes"
 )
 
 // setupPlan is what preparing the Worktree w does, in the spec's order:
@@ -33,7 +33,7 @@ import (
 // config's Test Database decision is on. The Bucket steps (buckets.go), one
 // per Bucket, give the Worktree its Buckets in the object storage Services
 // config uses. To add a step, append a prepare.Step where that order puts it. A
-// step's Name is what `lane worktree ready`, `lane status` and the setup
+// step's Name is what `barn worktree ready`, `barn status` and the setup
 // error page show when it fails; anything it writes to its output is shown
 // with it, and prepare.Warn reports a problem it worked around. It must stop
 // when its ctx is cancelled (the Worktree was removed or the daemon is
@@ -117,9 +117,9 @@ func (d *Daemon) teardown(p registry.Project, w worktreeRef) {
 // setupEnv is the environment setup steps for the Worktree w run with in
 // dir: the one Processes start from (daemon.Config.Env) with dir's Runtimes
 // resolved into it, as for Processes, so `composer install` finds the
-// Project's PHP; plus LANEWAY_<VARIABLE> for every Env Patch template
-// variable (LANEWAY_PROJECT, LANEWAY_WORKTREE, LANEWAY_DOMAIN, LANEWAY_URL,
-// LANEWAY_DB, LANEWAY_TEST_DB, …) and LANEWAY_WORKTREE_PATH, so on_remove
+// Project's PHP; plus BARN_<VARIABLE> for every Env Patch template
+// variable (BARN_PROJECT, BARN_WORKTREE, BARN_DOMAIN, BARN_URL,
+// BARN_DB, BARN_TEST_DB, …) and BARN_WORKTREE_PATH, so on_remove
 // steps know which Worktree went; and, for a stack that doesn't read .env
 // itself (cfg.ExportEnv), dir's .env. cfg is the config the steps come
 // from.
@@ -130,9 +130,9 @@ func (d *Daemon) setupEnv(ctx context.Context, p registry.Project, w worktreeRef
 		vars["test_db"] = name
 	}
 	for _, k := range slices.Sorted(maps.Keys(vars)) {
-		env = append(env, "LANEWAY_"+strings.ToUpper(k)+"="+vars[k])
+		env = append(env, "BARN_"+strings.ToUpper(k)+"="+vars[k])
 	}
-	env = append(env, "LANEWAY_WORKTREE_PATH="+w.dir)
+	env = append(env, "BARN_WORKTREE_PATH="+w.dir)
 	if cfg.ExportEnv {
 		// The stack doesn't read .env itself (recipe.Resolved.ExportEnv).
 		env = append(env, dotenv.Environ(filepath.Join(dir, envFileName))...)
@@ -141,7 +141,7 @@ func (d *Daemon) setupEnv(ctx context.Context, p registry.Project, w worktreeRef
 }
 
 // setupOf is the API view of the setup state of the Worktree at dir. Its
-// warnings include the Catalog Plugins Laneway couldn't fetch for its
+// warnings include the Catalog Plugins Barn couldn't fetch for its
 // Project when it started, which may be why its setup failed.
 func (d *Daemon) setupOf(dir string) *api.Setup {
 	st := d.preparer.Status(dir)
@@ -190,7 +190,7 @@ func (d *Daemon) worktreeReady(ctx context.Context, req api.ReadyRequest) (api.W
 		case errors.Is(err, prepare.ErrForgotten):
 			return api.WorktreeInfo{}, &api.Error{Code: api.CodeUnknownWorktree, Message: fmt.Sprintf("%s was removed", w.dir)}
 		case errors.Is(err, prepare.ErrClosed) || isClosing(d.closing):
-			return api.WorktreeInfo{}, &api.Error{Code: api.CodeShuttingDown, Message: "the Laneway daemon stopped while waiting"}
+			return api.WorktreeInfo{}, &api.Error{Code: api.CodeShuttingDown, Message: "the Barn daemon stopped while waiting"}
 		case err != nil:
 			return api.WorktreeInfo{}, err
 		}

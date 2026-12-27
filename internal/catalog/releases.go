@@ -3,7 +3,7 @@ package catalog
 import "slices"
 
 // Releases returns the releases of the Plugin name that target apiVersion,
-// the Plugin API version this Laneway speaks, newest first. It is empty if
+// the Plugin API version this Barn speaks, newest first. It is empty if
 // the Catalog doesn't list the Plugin.
 func (c *Catalog) Releases(name string, apiVersion int) []Release {
 	var releases []Release
