@@ -7,7 +7,7 @@ package main
 import (
 	"errors"
 
-	"github.com/lanewayhq/plugins/sdk"
+	"github.com/getbarn/plugins/sdk"
 )
 
 func main() {

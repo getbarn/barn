@@ -9,7 +9,7 @@ package main
 import (
 	"encoding/json"
 
-	"github.com/lanewayhq/plugins/sdk"
+	"github.com/getbarn/plugins/sdk"
 )
 
 func main() {
