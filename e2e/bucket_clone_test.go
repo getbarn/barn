@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // A new Worktree's Bucket starts as a copy of the main Worktree's, under a
-// size limit (lanewayhq/laneway#95), through the fake object storage
+// size limit (getbarn/barn#95), through the fake object storage
 // server: see buckets_test.go.
 
 // putObject puts an object in the objects Service, failing the test unless
@@ -109,7 +109,7 @@ func TestAMainWorktreeBucketOverTheLimitIsNotCopiedAndPreparingWarnsNamingTheSet
 	assertContains(t, res.Stdout, "is Ready")
 	assertContains(t, res.Stderr, "warning: the main Worktree's Bucket bkc-big holds 11 B, more than the 10 B limit on copying a Bucket, "+
 		"so bkc-big--feature was created empty instead of copied from it")
-	assertContains(t, res.Stderr, "raise bucket_copy_limit (now 10 B) in laneway.toml")
+	assertContains(t, res.Stderr, "raise bucket_copy_limit (now 10 B) in barn.toml")
 	assertSetupState(t, d, wt.Dir, "ready")
 }
 
@@ -230,7 +230,7 @@ func TestABucketCopyCutShortIsCopiedAgainRatherThanKept(t *testing.T) {
 	// What a clone killed with its container leaves: the new Bucket with
 	// some of the objects, still tagged as unfinished.
 	putObject(t, d, "/bkc-cut--feature", "")
-	putObject(t, d, "/bkc-cut--feature?tagging", "<Tagging><TagSet><Tag><Key>laneway-clone</Key><Value>incomplete</Value></Tag></TagSet></Tagging>")
+	putObject(t, d, "/bkc-cut--feature?tagging", "<Tagging><TagSet><Tag><Key>barn-clone</Key><Value>incomplete</Value></Tag></TagSet></Tagging>")
 	putObject(t, d, "/bkc-cut--feature/a.txt", "first")
 
 	broken.Store(false)

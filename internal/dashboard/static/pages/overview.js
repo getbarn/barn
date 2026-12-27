@@ -1,7 +1,7 @@
 // The Overview, at /, with no Project selected: totals of Projects and
 // Worktrees, Processes running, Services and Orphans; what needs attention
 // across every Project (failures first); the linked Worktrees that are ready
-// to Remove; a card per Project; how other devices reach Laneway (the Root
+// to Remove; a card per Project; how other devices reach Barn (the Root
 // Domain, the addresses it listens on, and a QR code for the CA page); the
 // Services with their state and port; and links: each Service's own links
 // (from the Plugin that adds its Engine), the guides and how to Link a
@@ -23,7 +23,7 @@ import { failedCount, needsAttention, readyToRemove } from "../attention.js";
 import { removeAll } from "../remove.js";
 
 // guidesURL is where the guides are: the Dashboard serves none itself.
-const guidesURL = "https://github.com/lanewayhq/laneway/tree/main/docs/guides";
+const guidesURL = "https://github.com/getbarn/barn/tree/main/docs/guides";
 
 export default {
   id: "overview",
@@ -77,7 +77,7 @@ export default {
           n === 1 ? `Worktree ${worktreeName(worktrees[0])} failed preparing` : `${n} Worktrees failed preparing`,
           h("div", { class: "sub wrap" },
             steps.length ? ["at ", ...steps.flatMap((s, i) => (i ? [", ", h("code", {}, s)] : [h("code", {}, s)])), ". "] : "",
-            "Fix it, then run ", h("code", {}, "lane worktree ready --retry"), n === 1 ? " in it." : " in each.")),
+            "Fix it, then run ", h("code", {}, "barn worktree ready --retry"), n === 1 ? " in it." : " in each.")),
         h("a", { class: "go", href: projectHref(project.name) }, "Open"));
     };
 
@@ -233,7 +233,7 @@ function servicesSummary(services) {
 function nextDrop(orphans) {
   const times = orphans.filter((o) => o.expires).map((o) => new Date(o.expires));
   if (!times.length) {
-    return orphans.length ? "dropped by lane gc" : "none waiting to be dropped";
+    return orphans.length ? "dropped by barn gc" : "none waiting to be dropped";
   }
   const next = new Date(Math.min(...times));
   return h("span", { title: absolute(next) }, `next one dropped ${relative(next)}`);
@@ -241,10 +241,10 @@ function nextDrop(orphans) {
 
 function projectsCard(projects) {
   return card("Projects", h("span", { class: "c" }, String(projects.length)),
-    [h("span", { class: "hint" }, "Link another with ", h("code", {}, "lane link"))],
+    [h("span", { class: "hint" }, "Link another with ", h("code", {}, "barn link"))],
     projects.length
       ? [h("div", { class: "ov-grid" }, ...projects.map(projectCard))]
-      : [h("p", { class: "note empty" }, "No Projects are Linked. Run ", h("code", {}, "lane link"), " in a git repository.")]);
+      : [h("p", { class: "note empty" }, "No Projects are Linked. Run ", h("code", {}, "barn link"), " in a git repository.")]);
 }
 
 function projectCard(p) {
@@ -273,7 +273,7 @@ function servicesCard(services) {
         h("span", { class: "mono" }, s.name),
         h("span", { class: `st ${s.error ? "bad" : serviceTone(s.state)}` }, h("i"), s.state === "idle" ? "Idle" : s.state),
         h("span", { class: "port" }, String(s.port))))
-      : [h("p", { class: "note empty" }, "No Services yet. Declare one in ", h("code", {}, "laneway.toml"), ".")];
+      : [h("p", { class: "note empty" }, "No Services yet. Declare one in ", h("code", {}, "barn.toml"), ".")];
   return card("Services", services ? h("span", { class: "c" }, String(services.length)) : "",
     [h("a", { class: "more", href: "/services" }, "Details")], body);
 }
@@ -282,7 +282,7 @@ function serviceTone(state) {
   return { running: "ok", starting: "warn", idle: "warn" }[state] ?? "off";
 }
 
-// remoteCard says how other devices reach Laneway, from the daemon's status
+// remoteCard says how other devices reach Barn, from the daemon's status
 // (info): the Root Domain, loopback and each address listen names with its
 // state, and, unless the Root Domain is localhost, which no other device
 // reaches, a QR code that opens the CA page on a phone.
@@ -296,7 +296,7 @@ function remoteCard(info) {
       h("div", { class: "t" }, "Root Domain", h("div", { class: "sub mono" }, info.rootDomain))),
     local
       ? h("p", { class: "note" }, "Only this PC reaches ", h("code", {}, "localhost"), ". For your other devices, set a Root Domain you own with ",
-        h("code", {}, "lane root-domain set"), ".")
+        h("code", {}, "barn root-domain set"), ".")
       : "",
     addressRow(info.proxyAddr.replace(/:\d+$/, ""), "this PC only", "ok", "listening", ""),
     ...(info.listen ?? []).map((a) => addressRow(a.name, a.ip && a.ip !== a.name ? a.ip : "",
@@ -307,13 +307,13 @@ function remoteCard(info) {
     local ? "" : h("div", { class: "ov-qr" },
       qrImage(info.caPage),
       h("div", { class: "t" },
-        h("b", {}, "Trust Laneway on your phone"),
-        h("div", { class: "sub wrap" }, "Scan to open the page that installs Laneway's root certificate, or open ",
+        h("b", {}, "Trust Barn on your phone"),
+        h("div", { class: "sub wrap" }, "Scan to open the page that installs Barn's root certificate, or open ",
           h("a", { class: "mono", href: info.caPage, target: "_blank", rel: "noopener" }, info.caPage), " on the device."))),
   ]);
 }
 
-// addressRow is one address Laneway listens on (or should): its name, what
+// addressRow is one address Barn listens on (or should): its name, what
 // it resolved to, its state (tone: ok, warn or bad) and why it isn't
 // fully listening.
 function addressRow(name, detail, tone, state, error) {
@@ -355,7 +355,7 @@ function linksCard(services) {
     h("a", { class: "ov-lnk", href: guidesURL, target: "_blank", rel: "noopener" },
       icon("guides"), "Guides", h("span", { class: "sub" }, "on GitHub")),
     h("div", { class: "ov-lnk" },
-      icon("logs"), "Link a Project", h("span", { class: "sub" }, h("code", {}, "lane link"), " in a git repository")),
+      icon("logs"), "Link a Project", h("span", { class: "sub" }, h("code", {}, "barn link"), " in a git repository")),
   ]);
 }
 

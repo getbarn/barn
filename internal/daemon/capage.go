@@ -3,8 +3,8 @@ package daemon
 import (
 	"net/http"
 
-	"github.com/lanewayhq/laneway/internal/capage"
-	"github.com/lanewayhq/laneway/internal/rootdomain"
+	"github.com/getbarn/barn/internal/capage"
+	"github.com/getbarn/barn/internal/rootdomain"
 )
 
 // The CA page (package capage) is at /ca on the Dashboard Domain, over
@@ -25,7 +25,7 @@ func (d *Daemon) newCAPage() http.Handler {
 }
 
 // caPageURL is the CA page's plain-HTTP URL, the one a device that doesn't
-// trust Laneway's CA yet can open.
+// trust Barn's CA yet can open.
 func (d *Daemon) caPageURL() string {
 	return "http://" + d.dashboardDomain() + capage.Path
 }

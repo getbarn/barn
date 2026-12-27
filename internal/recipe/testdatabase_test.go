@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 func TestATestDatabaseIsMadeOnlyWhenDatabaseTestIsOn(t *testing.T) {

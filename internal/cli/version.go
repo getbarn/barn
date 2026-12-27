@@ -7,11 +7,11 @@ import (
 )
 
 // version is this build's version. Release builds stamp it in with
-// -ldflags "-X github.com/lanewayhq/laneway/internal/cli.version=v1.2.3";
+// -ldflags "-X github.com/getbarn/barn/internal/cli.version=v1.2.3";
 // `go install …@v1.2.3` builds get it from the module's version instead.
 var version = ""
 
-// Version is the version `lane version` reports: the stamped-in one, else
+// Version is the version `barn version` reports: the stamped-in one, else
 // the module version Go recorded, else "dev" for a build from a checkout.
 func Version() string {
 	if version != "" {
@@ -28,6 +28,6 @@ func runVersion(_ context.Context, env Env, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	fmt.Fprintf(env.Stdout, "lane %s\n", Version())
+	fmt.Fprintf(env.Stdout, "barn %s\n", Version())
 	return nil
 }

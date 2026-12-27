@@ -1,13 +1,13 @@
 // Package fileblock merges file blocks into a Worktree's files. A file block
 // is the effect a Generator returns (ADR-0007): a part of one file that
-// Laneway owns, never the whole file, so that generated config can live in
+// Barn owns, never the whole file, so that generated config can live in
 // committed files beside the developer's own:
 //
-//   - JSON files are merged structurally: Laneway sets the keys it owns and
+//   - JSON files are merged structurally: Barn sets the keys it owns and
 //     finds its own entries in arrays by what they contain, keeping every
 //     other key and entry, their order and the file's indentation.
 //   - Markdown files are merged between markers: everything between them is
-//     Laneway's and is rewritten, everything else is left alone.
+//     Barn's and is rewritten, everything else is left alone.
 //
 // Merging the same blocks again changes nothing, and a file is only written
 // when its content changes. Every file is merged in memory first, so a file
@@ -27,18 +27,18 @@ import (
 )
 
 // Block is one file block: exactly one of Markdown, RemoveMarkdown and JSON
-// says what Laneway owns in the file at Path.
+// says what Barn owns in the file at Path.
 type Block struct {
 	// Path is the file, relative to the Worktree's root, with forward
 	// slashes, such as ".claude/settings.json".
 	Path string `json:"path"`
-	// Markdown is the body of Laneway's marked block in the file, which is
+	// Markdown is the body of Barn's marked block in the file, which is
 	// created if it doesn't exist.
 	Markdown *string `json:"markdown,omitempty"`
-	// RemoveMarkdown takes Laneway's marked block out of the file, if it
+	// RemoveMarkdown takes Barn's marked block out of the file, if it
 	// has one.
 	RemoveMarkdown bool `json:"remove_markdown,omitempty"`
-	// JSON is what Laneway owns in the JSON object the file holds, which is
+	// JSON is what Barn owns in the JSON object the file holds, which is
 	// created if it doesn't exist.
 	JSON *JSON `json:"json,omitempty"`
 	// Warning is shown to the developer when the block changes the file,
@@ -46,19 +46,19 @@ type Block struct {
 	Warning string `json:"warning,omitempty"`
 }
 
-// JSON is what Laneway owns in a JSON file.
+// JSON is what Barn owns in a JSON file.
 type JSON struct {
 	// New is the object the file starts as when it doesn't exist yet, such
 	// as {"$schema": "…"}; it is not added to an existing file.
 	New json.RawMessage `json:"new,omitempty"`
-	// Entries are what Laneway sets in the file, in order.
+	// Entries are what Barn sets in the file, in order.
 	Entries []Entry `json:"entries,omitempty"`
 }
 
-// Entry is one value Laneway owns in a JSON file. At is a path of object
-// keys, objects on the way being added if missing. Without Match, Laneway
+// Entry is one value Barn owns in a JSON file. At is a path of object
+// keys, objects on the way being added if missing. Without Match, Barn
 // owns the key At and sets it to Value. With Match, At holds an array and
-// Laneway owns the element Match finds in it: Value's keys are set in that
+// Barn owns the element Match finds in it: Value's keys are set in that
 // element (keeping the element's other keys), or Value is appended if no
 // element matches.
 //
@@ -66,7 +66,7 @@ type JSON struct {
 // an object matches the same way, an array when each of its elements matches
 // some element of the element's array, anything else when equal. Where
 // Match has an array of objects under a key, Value's array under that key is
-// merged into the element's the same way, so Laneway can own one entry in an
+// merged into the element's the same way, so Barn can own one entry in an
 // array nested in an entry of another (such as one hook in a group of
 // Claude Code hooks).
 type Entry struct {

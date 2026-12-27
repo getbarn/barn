@@ -48,7 +48,8 @@ func (l *Linux) sudo(ctx context.Context, args ...string) error {
 	return err
 }
 
-// Older releases wrote a sysctl file. Honour it without changing host policy.
+// Older releases (under the previous name Laneway) wrote a sysctl file.
+// Honour it without changing host policy.
 const (
 	portStartSysctl = "net.ipv4.ip_unprivileged_port_start"
 	portStartProc   = "/proc/sys/net/ipv4/ip_unprivileged_port_start"
@@ -120,19 +121,19 @@ func (l *Linux) AllowPrivilegedPorts(ctx context.Context, exe string) (string, e
 		return "", fmt.Errorf("review existing file capabilities on %s with getcap before changing them: %s", exe, caps)
 	}
 	if err := l.sudo(ctx, "setcap", bindCapability, exe); err != nil {
-		return "", fmt.Errorf("setcap on %s: %w (install libcap tools and use a filesystem supporting file capabilities, then re-run `lane install`)", exe, err)
+		return "", fmt.Errorf("setcap on %s: %w (install libcap tools and use a filesystem supporting file capabilities, then re-run `barn install`)", exe, err)
 	}
 	if caps, err := l.fileCapabilities(ctx, exe); err != nil {
 		return "", err
 	} else if caps != bindCapability {
-		return "", fmt.Errorf("cannot verify cap_net_bind_service on %s with getcap; check libcap tools and filesystem support, then re-run `lane install`", exe)
+		return "", fmt.Errorf("cannot verify cap_net_bind_service on %s with getcap; check libcap tools and filesystem support, then re-run `barn install`", exe)
 	}
 	return "set cap_net_bind_service on " + exe, nil
 }
 
-// The service: a systemd user unit running `lane daemon`.
+// The service: a systemd user unit running `barn daemon`.
 
-const serviceUnit = "laneway.service"
+const serviceUnit = "barn.service"
 
 func (l *Linux) unitPath() string {
 	config := l.Getenv("XDG_CONFIG_HOME")
@@ -147,10 +148,10 @@ func (l *Linux) unitPath() string {
 // capability isn't gained. PATH is the installing shell's, so Processes find
 // the user's Runtimes (mise shims, nvm); re-running install refreshes it.
 func (l *Linux) unit(exe string) string {
-	return fmt.Sprintf(`# Written by `+"`lane install`"+`; re-run it to update this file.
+	return fmt.Sprintf(`# Written by `+"`barn install`"+`; re-run it to update this file.
 [Unit]
-Description=Laneway daemon
-Documentation=https://github.com/lanewayhq/laneway
+Description=Barn daemon
+Documentation=https://github.com/getbarn/barn
 
 [Service]
 Type=simple
@@ -177,12 +178,12 @@ func (l *Linux) checkSystemd() error {
 		return nil
 	}
 	if l.WSL {
-		return errors.New("systemd isn't running, and Laneway runs as a systemd user service; " +
+		return errors.New("systemd isn't running, and Barn runs as a systemd user service; " +
 			"enable systemd by adding \"[boot]\" and \"systemd=true\" to /etc/wsl.conf, " +
-			"run `wsl.exe --shutdown` from Windows, then run `lane install` again")
+			"run `wsl.exe --shutdown` from Windows, then run `barn install` again")
 	}
-	return errors.New("systemd isn't running, and Laneway runs as a systemd user service; " +
-		"run `lane daemon` yourself instead")
+	return errors.New("systemd isn't running, and Barn runs as a systemd user service; " +
+		"run `barn daemon` yourself instead")
 }
 
 func (l *Linux) systemctl(ctx context.Context, args ...string) (string, error) {

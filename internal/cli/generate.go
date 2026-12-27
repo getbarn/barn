@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/client"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/client"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
-// runGenerate is `lane generate <plugin>`: it runs the Plugin's Generators
+// runGenerate is `barn generate <plugin>`: it runs the Plugin's Generators
 // on the current Worktree and merges the file blocks they return into its
 // files. Like `init`, it works on the Worktree's files only, so it needs the
 // daemon only to fetch the Plugin from the Catalog if it isn't installed.
@@ -21,13 +21,13 @@ func runGenerate(ctx context.Context, env Env, args []string) error {
 		return parseFlags(fs, args)
 	}
 	if fs.NArg() == 0 {
-		return usageError{"name one Plugin: `lane generate <plugin>`"}
+		return usageError{"name one Plugin: `barn generate <plugin>`"}
 	}
 	name := fs.Arg(0)
 	if err := parseFlags(fs, fs.Args()[1:]); err != nil {
 		return err
 	}
-	return generate(ctx, env, name, "lane generate")
+	return generate(ctx, env, name, "barn generate")
 }
 
 // generate runs the Generators of the Plugin name on the current Worktree
@@ -57,7 +57,7 @@ func generate(ctx context.Context, env Env, name, command string) error {
 	defer plugins.Close()
 	res, err := plugins.Generate(name, checkout.Dir)
 	if errors.Is(err, plugin.ErrUnknownPlugin) {
-		return fmt.Errorf("no Plugin named %s is installed; add it with `lane plugin add <dir|github.com/<owner>/<repo>>`", name)
+		return fmt.Errorf("no Plugin named %s is installed; add it with `barn plugin add <dir|github.com/<owner>/<repo>>`", name)
 	}
 	for _, f := range res.Files {
 		switch {
@@ -87,10 +87,10 @@ func fetchPlugin(ctx context.Context, env Env, name, dir, command string) error 
 	var apiErr *api.Error
 	switch {
 	case errors.Is(err, client.ErrDaemonNotRunning):
-		return fmt.Errorf("no Plugin named %s is installed, and Laneway isn't running to fetch it from the Catalog; "+
-			"start it (`lane install`) and run `%s %s` again, or add the Plugin with `lane plugin add <dir|github.com/<owner>/<repo>>`", name, command, name)
+		return fmt.Errorf("no Plugin named %s is installed, and Barn isn't running to fetch it from the Catalog; "+
+			"start it (`barn install`) and run `%s %s` again, or add the Plugin with `barn plugin add <dir|github.com/<owner>/<repo>>`", name, command, name)
 	case errors.As(err, &apiErr) && apiErr.Code == api.CodePluginsUnavailable:
-		return fmt.Errorf("%s\nonce Laneway can reach the Catalog, run `%s %s` again", apiErr.Message, command, name)
+		return fmt.Errorf("%s\nonce Barn can reach the Catalog, run `%s %s` again", apiErr.Message, command, name)
 	case err != nil:
 		return err
 	}
@@ -98,7 +98,7 @@ func fetchPlugin(ctx context.Context, env Env, name, dir, command string) error 
 	return nil
 }
 
-// printFetched shows the Plugins fetched from the Catalog, as `lane link`
+// printFetched shows the Plugins fetched from the Catalog, as `barn link`
 // does, and any warnings.
 func printFetched(env Env, res api.FetchPluginsResponse) {
 	for _, w := range res.Warnings {
@@ -113,7 +113,7 @@ func printFetched(env Env, res api.FetchPluginsResponse) {
 // Project in dir needs and doesn't have yet, as Linking it would, and shows
 // what it fetched. It reports whether the daemon was there to ask: without
 // it, commands go on with the Plugins installed. command is the command
-// asking, which what Laneway couldn't fetch says to run again.
+// asking, which what Barn couldn't fetch says to run again.
 func fetchProjectPlugins(ctx context.Context, env Env, dir, command string) (bool, error) {
 	c, err := apiClient(env)
 	if err != nil {

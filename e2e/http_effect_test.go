@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // The http effect through Seam 1: the hooked test Plugin's hooks return
-// http effects, which Laneway sends to a local HTTP server standing in for
+// http effects, which Barn sends to a local HTTP server standing in for
 // a notification service.
 
 // received is one request a requestLog's server got.
@@ -131,7 +131,7 @@ func TestAnHTTPEffectToAHostTheManifestDoesNotListIsRefusedWithAWarning(t *testi
 
 	res := d.MustRunCLI(repo.Dir, "worktree", "ready")
 
-	assertContains(t, res.Stderr, "warning: Plugin hooked's Preparing hook returned an http effect that Laneway refused: it goes to "+
+	assertContains(t, res.Stderr, "warning: Plugin hooked's Preparing hook returned an http effect that Barn refused: it goes to "+
 		unlisted.host()+", but its manifest lists only "+listed.host()+" under capabilities.http")
 	if got := unlisted.received(); len(got) != 0 {
 		t.Errorf("the unlisted host got %d requests: %+v", len(got), got)

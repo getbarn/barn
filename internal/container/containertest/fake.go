@@ -19,7 +19,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lanewayhq/laneway/internal/container"
+	"github.com/getbarn/barn/internal/container"
 )
 
 // Server serves one fake container's port on ln until ln is closed. spec is
@@ -244,7 +244,7 @@ func (f *Fake) SetUnavailable(err error) {
 	f.unavailable = err
 }
 
-// Kill stops the named container behind Laneway's back, as `docker stop`
+// Kill stops the named container behind Barn's back, as `docker stop`
 // would.
 func (f *Fake) Kill(name string) {
 	f.mu.Lock()

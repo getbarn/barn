@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/config"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/config"
 )
 
 // DefaultListenInterval is how often the extra listen addresses are
@@ -20,7 +20,7 @@ const DefaultListenInterval = 10 * time.Second
 // listening is the state of the extra addresses the HTTPS proxy and the
 // plain-HTTP redirect listen on beside loopback: those the global config's
 // listen names (ADR-0009). They are reconciled every ListenInterval, so an
-// address that comes up late (Tailscale starting after Laneway) is listened
+// address that comes up late (Tailscale starting after Barn) is listened
 // on once it is there, one that changes is followed, and one that can't be
 // bound is retried. None of that ever stops the daemon.
 type listening struct {

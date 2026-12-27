@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Plugins through Seam 1: test Plugins are small Go programs testkit builds
 // for wasip1 (internal/testkit/testplugins), added from their directory with
-// `lane plugin add`.
+// `barn plugin add`.
 
 // procfileRepo is a Project the procfile test Plugin's Recipe detects: its
 // Procfile declares the Processes, one `name: command` per line.
@@ -72,12 +72,12 @@ func TestAddingAPluginShowsWhatItMayDoAndAddsNothingUnlessConfirmed(t *testing.T
 		"may run commands in Worktrees",
 		"may send HTTP requests, to ntfy.sh",
 		"Add it? [y/N]",
-		"nothing was added; run `lane plugin add --yes <dir|github.com/<owner>/<repo>>`",
+		"nothing was added; run `barn plugin add --yes <dir|github.com/<owner>/<repo>>`",
 	} {
 		assertContains(t, res.Output(), want)
 	}
 	if list := d.MustRunCLI(d.Home, "plugin", "list"); !strings.Contains(list.Stdout, "No Plugins are installed") {
-		t.Errorf("after declining, lane plugin list says:\n%s", list.Stdout)
+		t.Errorf("after declining, barn plugin list says:\n%s", list.Stdout)
 	}
 
 	res = d.RunCLIWithInput(d.Home, "y\n", "plugin", "add", plugin)
@@ -96,7 +96,7 @@ func TestPluginListShowsEachInstalledPluginsVersionSourceAndWhatItAdds(t *testin
 	list := d.MustRunCLI(d.Home, "plugin", "list").Stdout
 
 	if fields := strings.Fields(lineWith(t, list, "procfile")); !slices.Equal(fields, []string{"procfile", "0.1.0", plugin, "Recipe", "procfile"}) {
-		t.Errorf("lane plugin list shows %q for the procfile Plugin, want its name, version, directory and Recipe:\n%s", fields, list)
+		t.Errorf("barn plugin list shows %q for the procfile Plugin, want its name, version, directory and Recipe:\n%s", fields, list)
 	}
 }
 
@@ -127,8 +127,8 @@ func TestAPluginTargetingAnotherPluginAPIVersionIsRefused(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("adding a Plugin for Plugin API 2 exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "Plugin procfile targets Plugin API version 2, but this Laneway speaks only version 1")
-	assertContains(t, res.Stderr, "update Laneway")
+	assertContains(t, res.Stderr, "Plugin procfile targets Plugin API version 2, but this Barn speaks only version 1")
+	assertContains(t, res.Stderr, "update Barn")
 	if list := d.MustRunCLI(d.Home, "plugin", "list"); !strings.Contains(list.Stdout, "No Plugins are installed") {
 		t.Errorf("the refused Plugin is listed:\n%s", list.Stdout)
 	}
@@ -172,7 +172,7 @@ func TestEditingAFileAPluginsRecipeReadChangesWhatItReturns(t *testing.T) {
 	repo := procfileRepo(t, "procfile-edit", "web: sleep 60\n")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	if info := d.MustRunCLI(repo.Dir, "info").Stdout; strings.Contains(info, "worker") {
-		t.Fatalf("lane info shows a worker before the Procfile has one:\n%s", info)
+		t.Fatalf("barn info shows a worker before the Procfile has one:\n%s", info)
 	}
 
 	repo.WriteFile("Procfile", "web: sleep 60\nworker: sleep 60\n")
@@ -289,7 +289,7 @@ func TestInitWritesTheLayerOfAnInstalledPluginsRecipeWithoutTheDaemon(t *testing
 
 	d.MustRunCLI(repo.Dir, "init")
 
-	toml := readFile(t, filepath.Join(repo.Dir, "laneway.toml"))
+	toml := readFile(t, filepath.Join(repo.Dir, "barn.toml"))
 	assertContains(t, toml, "the procfile Recipe's defaults")
 	assertContains(t, toml, `command = "work"`)
 }

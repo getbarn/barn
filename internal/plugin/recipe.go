@@ -10,10 +10,10 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // pluginRecipe is a Recipe a Plugin adds, as the Recipe Resolver sees it:
@@ -30,7 +30,7 @@ type pluginRecipe struct {
 // recipeResponse is a module's answer to a Recipe call (see
 // sdk.RecipeResult).
 type recipeResponse struct {
-	// Layer is keyed like laneway.toml.
+	// Layer is keyed like barn.toml.
 	Layer                json.RawMessage `json:"layer"`
 	TestDatabase         bool            `json:"test_database"`
 	TestDatabaseWarnings []string        `json:"test_database_warnings"`
@@ -68,7 +68,7 @@ func (r pluginRecipe) Defaults(dir string) (recipe.Result, error) {
 	}
 	answer := recipe.Result{Layer: l, TestDatabase: res.TestDatabase, TestDatabaseWarnings: res.TestDatabaseWarnings, ExportEnv: res.ExportEnv}
 	if t := res.TestEnv; t != nil {
-		// Laneway writes the file: it must be the Worktree's own.
+		// Barn writes the file: it must be the Worktree's own.
 		if t.File == "" || t.File == "." || t.File == ".." || strings.ContainsAny(t.File, `/\`) {
 			return recipe.Result{}, fmt.Errorf("%s: test_env.file %q must be a file name in the Worktree, such as %q",
 				r.source(), t.File, recipe.DefaultTestEnv.File)
@@ -79,7 +79,7 @@ func (r pluginRecipe) Defaults(dir string) (recipe.Result, error) {
 }
 
 // parseLayer reads a layer a module returned as JSON keyed like
-// laneway.toml, checking it exactly as laneway.toml is checked: it goes
+// barn.toml, checking it exactly as barn.toml is checked: it goes
 // through TOML so that config.ParseLayer's validation and errors apply. A
 // Service without a version takes its Engine's default one, so its Engine
 // must be installed (see engine.Known.Lookup).
@@ -95,7 +95,7 @@ func parseLayer(source string, raw json.RawMessage, engines engine.Known) (confi
 	}
 	table, ok := tomlValue(v).(map[string]any)
 	if !ok {
-		return config.Layer{}, fmt.Errorf("%s: its layer must be a JSON object keyed like laneway.toml", source)
+		return config.Layer{}, fmt.Errorf("%s: its layer must be a JSON object keyed like barn.toml", source)
 	}
 	// A Service without a version is at its Engine's default one, among
 	// engines.

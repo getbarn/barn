@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// `lane plugin test` through Seam 1: a test Plugin's directory holds test
+// `barn plugin test` through Seam 1: a test Plugin's directory holds test
 // cases under testdata/<case>/ (a fixture Project in project/, sample events
 // in events/, and the golden file golden.json), and the command runs the
 // Plugin against them with no daemon.
@@ -80,19 +80,19 @@ func TestPluginTestReportsAChangeInWhatAPluginReturnsAsADiffAndFails(t *testing.
 	res := d.RunCLI(plugin, "plugin", "test")
 
 	if res.ExitCode == 0 {
-		t.Fatalf("lane plugin test exited 0 after the Plugin's output changed:\n%s", res.Output())
+		t.Fatalf("barn plugin test exited 0 after the Plugin's output changed:\n%s", res.Output())
 	}
 	for _, want := range []string{
 		"FAIL web: the Plugin returned something other than testdata/web/golden.json holds:",
 		"--- testdata/web/golden.json",
 		`-            "command": "bin/server",`,
 		`+            "command": "bin/server --verbose",`,
-		"1 of 1 test cases failed; if what the Plugin returns now is right, run `lane plugin test --update`",
+		"1 of 1 test cases failed; if what the Plugin returns now is right, run `barn plugin test --update`",
 	} {
 		assertContains(t, res.Output(), want)
 	}
 	if golden := readFile(t, filepath.Join(root, "golden.json")); golden != accepted {
-		t.Errorf("lane plugin test without --update changed the golden file:\n%s", golden)
+		t.Errorf("barn plugin test without --update changed the golden file:\n%s", golden)
 	}
 }
 
@@ -105,12 +105,12 @@ func TestPluginTestFailsACaseWithNoGoldenFileYet(t *testing.T) {
 	res := d.RunCLI(plugin, "plugin", "test")
 
 	if res.ExitCode == 0 {
-		t.Fatalf("lane plugin test exited 0 with no golden file:\n%s", res.Output())
+		t.Fatalf("barn plugin test exited 0 with no golden file:\n%s", res.Output())
 	}
 	assertContains(t, res.Output(), "FAIL web: testdata/web/golden.json doesn't exist yet")
 }
 
-func TestPluginTestRecordsTheEffectsAHookReturnsForASampleEventAndWhichLanewayWouldRefuse(t *testing.T) {
+func TestPluginTestRecordsTheEffectsAHookReturnsForASampleEventAndWhichBarnWouldRefuse(t *testing.T) {
 	t.Parallel()
 	d := noDaemon(t)
 	plugin := testkit.Plugin(t, "hooked")
@@ -136,7 +136,7 @@ func TestPluginTestRecordsTheEffectsAHookReturnsForASampleEventAndWhichLanewayWo
 		`"kind": "exec"`,
 		`"feature of shop is at https://feature.shop.localhost/"`,
 		"Plugin hooked's Ready hook returned a",
-		"http effect, but its manifest doesn't declare it may send HTTP requests, so Laneway refused it",
+		"http effect, but its manifest doesn't declare it may send HTTP requests, so Barn refused it",
 	} {
 		assertContains(t, golden, want)
 	}
@@ -162,7 +162,7 @@ func TestPluginTestFailsACaseWhoseSampleEventThePluginDoesntHook(t *testing.T) {
 	res := d.RunCLI(plugin, "plugin", "test", "--update")
 
 	if res.ExitCode == 0 {
-		t.Fatalf("lane plugin test --update exited 0 for an event the Plugin doesn't hook:\n%s", res.Output())
+		t.Fatalf("barn plugin test --update exited 0 for an event the Plugin doesn't hook:\n%s", res.Output())
 	}
 	assertContains(t, res.Output(), `FAIL preparing: events/preparing.json is a "preparing" event, but Plugin hooked doesn't hook it; add it to hooks in plugin.json`)
 	if _, err := os.Stat(filepath.Join(plugin, "testdata", "preparing", "golden.json")); err == nil {
@@ -214,17 +214,17 @@ func TestPluginTestRecordsTheFileEffectsAGeneratorReturnsForTheFixtureProject(t 
 	d := noDaemon(t)
 	plugin := testkit.Plugin(t, "blocks")
 	root := writeCase(t, plugin, "notes", map[string]string{
-		"project/blocks.json": `[{"kind": "file", "file": {"path": "docs/NOTES.md", "markdown": "Use lane exec.\n"}}]`,
+		"project/blocks.json": `[{"kind": "file", "file": {"path": "docs/NOTES.md", "markdown": "Use barn exec.\n"}}]`,
 	})
 
 	d.MustRunCLI(plugin, "plugin", "test", "--update")
 
 	golden := readFile(t, filepath.Join(root, "golden.json"))
-	for _, want := range []string{`"generators": {`, `"kind": "file"`, `"path": "docs/NOTES.md"`, `"markdown": "Use lane exec.\n"`} {
+	for _, want := range []string{`"generators": {`, `"kind": "file"`, `"path": "docs/NOTES.md"`, `"markdown": "Use barn exec.\n"`} {
 		assertContains(t, golden, want)
 	}
 	if _, err := os.Stat(filepath.Join(root, "project", "docs", "NOTES.md")); err == nil {
-		t.Error("lane plugin test wrote the Generator's file into the fixture Project")
+		t.Error("barn plugin test wrote the Generator's file into the fixture Project")
 	}
 }
 
@@ -251,7 +251,7 @@ func TestPluginTestOfAPluginWithNoTestCasesSaysWhereToAddThem(t *testing.T) {
 	res := d.RunCLI(d.Home, "plugin", "test", plugin)
 
 	if res.ExitCode == 0 {
-		t.Fatalf("lane plugin test exited 0 with no test cases:\n%s", res.Output())
+		t.Fatalf("barn plugin test exited 0 with no test cases:\n%s", res.Output())
 	}
 	assertContains(t, res.Output(), "Plugin procfile has no test cases; add one as a directory under "+filepath.Join(plugin, "testdata"))
 }

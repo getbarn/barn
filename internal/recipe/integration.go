@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
 )
 
 // Integration is a tool a Project uses alongside its stack, such as Vite:

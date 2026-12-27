@@ -1,8 +1,8 @@
 // Package github downloads third-party Plugins from GitHub releases, for
-// `lane plugin add github.com/<owner>/<repo>` (spec #48, ADR-0007). Such a
+// `barn plugin add github.com/<owner>/<repo>` (spec #48, ADR-0007). Such a
 // Plugin is outside the Catalog, so nothing vouches for it but the
-// developer who adds it: Laneway installs it only when asked, and pins it to
-// the hash it had then until `lane plugin update`.
+// developer who adds it: Barn installs it only when asked, and pins it to
+// the hash it had then until `barn plugin update`.
 package github
 
 import (
@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/catalog"
+	"github.com/getbarn/barn/internal/catalog"
 )
 
 // DefaultURL is where releases are downloaded from.
@@ -25,7 +25,7 @@ const DefaultURL = "https://github.com"
 const Asset = "plugin.tar.gz"
 
 // Limits on a download, so a misbehaving server can't fill the disk or
-// memory, or keep `lane plugin add` waiting for ever.
+// memory, or keep `barn plugin add` waiting for ever.
 const (
 	maxRelease = 128 << 20
 	timeout    = 2 * time.Minute
@@ -123,7 +123,7 @@ func (r *Releases) Fetch(ctx context.Context, src Source, dir string) (string, e
 		return "", fmt.Errorf("downloading the %s of %s: %w", release, src, err)
 	}
 	if len(data) > maxRelease {
-		return "", fmt.Errorf("the %s of %s is larger than the %d bytes Laneway accepts", release, src, maxRelease)
+		return "", fmt.Errorf("the %s of %s is larger than the %d bytes Barn accepts", release, src, maxRelease)
 	}
 	if err := catalog.Unpack(data, dir); err != nil {
 		return "", fmt.Errorf("unpacking the %s of %s: %w", release, src, err)

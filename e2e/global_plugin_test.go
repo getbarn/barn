@@ -7,13 +7,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// Machine-wide Plugins through Seam 1: added with `lane plugin add
+// Machine-wide Plugins through Seam 1: added with `barn plugin add
 // --global`, turned on only in personal config (the global config or
-// laneway.local.toml). The notify Plugin here is the hooked test Plugin's
+// barn.local.toml). The notify Plugin here is the hooked test Plugin's
 // module with a manifest that only hooks Ready and may send http effects
 // to a local HTTP server: a notify-on-Ready Plugin.
 
@@ -34,8 +34,8 @@ func notifyPlugin(t *testing.T, server *requestLog) string {
 func notifiedRepo(t *testing.T, name string, server *requestLog, files ...string) *gitfixture.Repo {
 	t.Helper()
 	repo := gitfixture.New(t, name).
-		WriteFile(".gitignore", ".env\nlaneway.local.toml\n").
-		WriteFile("laneway.toml", "[env]\nAPP_URL = \"{url}\"\n").
+		WriteFile(".gitignore", ".env\nbarn.local.toml\n").
+		WriteFile("barn.toml", "[env]\nAPP_URL = \"{url}\"\n").
 		WriteFile("hooks.json", hooksJSON(t, map[string]any{"ready": map[string]any{"effects": []any{
 			map[string]any{"kind": "http", "http": map[string]any{"method": "POST", "url": server.URL + "/notify", "body": "{project} is Ready at {url}"}},
 		}}}))
@@ -47,7 +47,7 @@ func notifiedRepo(t *testing.T, name string, server *requestLog, files ...string
 
 // globalConfig is d's global config file.
 func globalConfig(d *testkit.Daemon) string {
-	return filepath.Join(d.Home, ".config", "laneway", "config.toml")
+	return filepath.Join(d.Home, ".config", "barn", "config.toml")
 }
 
 // writeGlobalConfig writes d's global config file.
@@ -87,14 +87,14 @@ func TestAMachineWidePluginTurnedOnInTheGlobalConfigNotifiesWhenAnyProjectIsRead
 	}
 }
 
-func TestAMachineWidePluginTurnedOnInLanewayLocalTomlFiresOnlyInThatProject(t *testing.T) {
+func TestAMachineWidePluginTurnedOnInBarnLocalTomlFiresOnlyInThatProject(t *testing.T) {
 	t.Parallel()
 	server := newRequestLog(t)
 	d := testkit.StartDaemon(t)
 	d.MustRunCLI(d.Home, "plugin", "add", "--global", "--yes", notifyPlugin(t, server))
 	off := notifiedRepo(t, "notify-off", server)
 	on := notifiedRepo(t, "notify-on", server)
-	writeTestFile(t, filepath.Join(on.Dir, "laneway.local.toml"), "plugins = [\"notify\"]\n")
+	writeTestFile(t, filepath.Join(on.Dir, "barn.local.toml"), "plugins = [\"notify\"]\n")
 
 	d.MustRunCLI(off.Dir, "link", "--yes")
 	d.MustRunCLI(off.Dir, "worktree", "ready")
@@ -108,32 +108,32 @@ func TestAMachineWidePluginTurnedOnInLanewayLocalTomlFiresOnlyInThatProject(t *t
 	}
 }
 
-func TestACommittedLanewayTomlCannotTurnOnAMachineWidePlugin(t *testing.T) {
+func TestACommittedBarnTomlCannotTurnOnAMachineWidePlugin(t *testing.T) {
 	t.Parallel()
 	server := newRequestLog(t)
 	d := testkit.StartDaemon(t)
 	d.MustRunCLI(d.Home, "plugin", "add", "--global", "--yes", notifyPlugin(t, server))
-	repo := notifiedRepo(t, "notify-committed", server, "laneway.toml", "plugins = [\"notify\"]\n")
+	repo := notifiedRepo(t, "notify-committed", server, "barn.toml", "plugins = [\"notify\"]\n")
 
 	res := d.RunCLI(repo.Dir, "link", "--yes")
 
 	if res.ExitCode == 0 {
-		t.Fatalf("linking a Project whose laneway.toml turns on a machine-wide Plugin exited 0:\n%s", res.Output())
+		t.Fatalf("linking a Project whose barn.toml turns on a machine-wide Plugin exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, filepath.Join(repo.Dir, "laneway.toml")+": plugins names notify, a machine-wide Plugin, "+
-		"which only your own config can turn on, never a committed laneway.toml; remove it, and turn it on in laneway.local.toml "+
+	assertContains(t, res.Stderr, filepath.Join(repo.Dir, "barn.toml")+": plugins names notify, a machine-wide Plugin, "+
+		"which only your own config can turn on, never a committed barn.toml; remove it, and turn it on in barn.local.toml "+
 		"for this Project, or under plugins in "+globalConfig(d)+" for every Project")
 	if got := server.received(); len(got) != 0 {
 		t.Errorf("the machine-wide Plugin's hook fired: %+v", got)
 	}
 }
 
-func TestAPluginNamedInLanewayTomlHasItsHooksFireThere(t *testing.T) {
+func TestAPluginNamedInBarnTomlHasItsHooksFireThere(t *testing.T) {
 	t.Parallel()
 	server := newRequestLog(t)
 	d := testkit.StartDaemon(t)
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", notifyPlugin(t, server))
-	repo := notifiedRepo(t, "notify-named", server, "laneway.toml", "plugins = [\"notify\"]\n")
+	repo := notifiedRepo(t, "notify-named", server, "barn.toml", "plugins = [\"notify\"]\n")
 
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 
@@ -154,11 +154,11 @@ func TestAddingAMachineWidePluginSaysOnlyPersonalConfigTurnsItOnAndHow(t *testin
 
 	for _, want := range []string{
 		"Plugin notify 0.1.0, from " + plugin + "\n",
-		"  machine-wide: only your global config or a Project's laneway.local.toml turns it on, never a committed laneway.toml\n",
+		"  machine-wide: only your global config or a Project's barn.local.toml turns it on, never a committed barn.toml\n",
 		"  hooks Ready, in Projects that turn it on\n",
 		"  may send HTTP requests, to " + server.host() + "\n",
 		"Added machine-wide Plugin notify 0.1.0\n",
-		"Turn it on in every Project with plugins = [\"notify\"] in " + globalConfig(d) + ", or in one Project with it in that Project's laneway.local.toml\n",
+		"Turn it on in every Project with plugins = [\"notify\"] in " + globalConfig(d) + ", or in one Project with it in that Project's barn.local.toml\n",
 	} {
 		assertContains(t, res.Stdout, want)
 	}
@@ -180,16 +180,16 @@ func TestTheGlobalConfigCannotTurnOnAPluginNotAddedWithGlobal(t *testing.T) {
 		t.Fatalf("linking exited 0:\n%s", res.Output())
 	}
 	assertContains(t, res.Stderr, globalConfig(d)+": plugins names notify, but Plugin notify wasn't added with --global, "+
-		"so it can't be turned on in every Project; add it again with `lane plugin add --global "+plugin+"`, "+
-		"or name it in one Project's laneway.local.toml instead")
+		"so it can't be turned on in every Project; add it again with `barn plugin add --global "+plugin+"`, "+
+		"or name it in one Project's barn.local.toml instead")
 }
 
 func TestConfigNamingAPluginThatIsNotInstalledSaysToAddIt(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "notify-missing").
-		WriteFile("laneway.toml", "[env]\nAPP_URL = \"{url}\"\n").
-		WriteFile("laneway.local.toml", "plugins = [\"notify\"]\n").
+		WriteFile("barn.toml", "[env]\nAPP_URL = \"{url}\"\n").
+		WriteFile("barn.local.toml", "plugins = [\"notify\"]\n").
 		Commit("a Project")
 
 	res := d.RunCLI(repo.Dir, "link", "--yes")
@@ -197,7 +197,7 @@ func TestConfigNamingAPluginThatIsNotInstalledSaysToAddIt(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("linking exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, filepath.Join(repo.Dir, "laneway.local.toml")+": plugins names notify, but no Plugin notify is installed")
-	assertContains(t, res.Stderr, "`lane plugin add <dir>`")
+	assertContains(t, res.Stderr, filepath.Join(repo.Dir, "barn.local.toml")+": plugins names notify, but no Plugin notify is installed")
+	assertContains(t, res.Stderr, "`barn plugin add <dir>`")
 	assertContains(t, res.Stderr, "or remove it from plugins")
 }

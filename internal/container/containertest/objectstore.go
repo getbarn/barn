@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lanewayhq/laneway/internal/container"
+	"github.com/getbarn/barn/internal/container"
 )
 
 // ObjectStore is a Server for a fake object storage Engine, such as RustFS:
@@ -103,7 +103,7 @@ func objectStoreOf(data *Volume) *objectStore {
 }
 
 // bucketName is what RustFS accepts as a Bucket name (spike
-// lanewayhq/plugins#13): 3 to 63 lowercase letters, digits and -, starting
+// getbarn/plugins#13): 3 to 63 lowercase letters, digits and -, starting
 // and ending with a letter or digit, and not starting with xn--.
 var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 
@@ -473,7 +473,7 @@ type objectScript struct {
 
 // objectScripts are the Bucket commands the fake answers, matched in order
 // by their number of arguments and a marker in their script, which is what
-// the RustFS spike's scripts (lanewayhq/plugins#13) do:
+// the RustFS spike's scripts (getbarn/plugins#13) do:
 //
 //	list:   sh -c '… curl … / … <Name> …' (no arguments)
 //	create: sh -c '… curl -X DELETE … x-rustfs-force-delete …; curl -X PUT …' sh <bucket>
@@ -518,8 +518,12 @@ func ObjectStoreCommands(_ context.Context, spec container.Spec, data *Volume, c
 }
 
 // unfinished reports whether b is a copy a clone command left unfinished,
-// tagged laneway-clone, which isn't a Bucket yet.
+// tagged barn-clone (or legacy laneway-clone while pinned to
+// github.com/lanewayhq/plugins), which isn't a Bucket yet.
 func (b *fakeBucket) unfinished() bool {
+	if _, ok := b.tags["barn-clone"]; ok {
+		return true
+	}
 	_, ok := b.tags["laneway-clone"]
 	return ok
 }

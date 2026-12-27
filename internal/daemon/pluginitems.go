@@ -3,10 +3,10 @@ package daemon
 import (
 	"strconv"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/service"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // The links, badges and actions Plugins show on the Dashboard (spec #48):

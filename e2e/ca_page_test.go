@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
 	"howett.net/plist"
@@ -52,7 +52,7 @@ func TestTheCAPageIsServedOverPlainHTTPOnTheDashboardDomain(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "ca-http.example.test")
 
-	res, body := plainGet(t, d, "laneway.ca-http.example.test", "/ca")
+	res, body := plainGet(t, d, "barn.ca-http.example.test", "/ca")
 
 	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
 		t.Fatalf("status %d (%s), want the CA page:\n%s", res.StatusCode, res.Header.Get("Content-Type"), body)
@@ -63,9 +63,9 @@ func TestTheCAPageIsServedOverPlainHTTPOnTheDashboardDomain(t *testing.T) {
 		}
 	}
 	for _, r := range []struct{ host, path string }{
-		{"laneway.ca-http.example.test", "/"},
-		{"laneway.ca-http.example.test", "/cart"},
-		{"laneway.ca-http.example.test", "/cab"},
+		{"barn.ca-http.example.test", "/"},
+		{"barn.ca-http.example.test", "/cart"},
+		{"barn.ca-http.example.test", "/cab"},
 		{"shop.ca-http.example.test", "/ca"},
 	} {
 		if res, _ := plainGet(t, d, r.host, r.path); res.StatusCode != http.StatusPermanentRedirect {
@@ -74,7 +74,7 @@ func TestTheCAPageIsServedOverPlainHTTPOnTheDashboardDomain(t *testing.T) {
 	}
 }
 
-// rootCA is Laneway's root CA certificate as d keeps it on disk.
+// rootCA is Barn's root CA certificate as d keeps it on disk.
 func rootCA(t *testing.T, d *testkit.Daemon) *x509.Certificate {
 	t.Helper()
 	data, err := os.ReadFile(d.Paths.CARootCert())
@@ -102,10 +102,10 @@ func caLink(t *testing.T, page, text string) string {
 	return m[1]
 }
 
-func TestTheCAPageOffersLanewaysRootCertificate(t *testing.T) {
+func TestTheCAPageOffersBarnsRootCertificate(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "ca-cert.example.test")
-	dash := "laneway.ca-cert.example.test"
+	dash := "barn.ca-cert.example.test"
 	_, page := plainGet(t, d, dash, "/ca")
 	link := caLink(t, page, "Download the certificate")
 
@@ -125,7 +125,7 @@ func TestTheCAPageOffersLanewaysRootCertificate(t *testing.T) {
 			t.Fatalf("over %s: the download isn't a DER certificate: %v", r.over, err)
 		}
 		if !cert.IsCA || !bytes.Equal(cert.Raw, rootCA(t, d).Raw) {
-			t.Fatalf("over %s: got %q, want Laneway's root CA", r.over, cert.Subject)
+			t.Fatalf("over %s: got %q, want Barn's root CA", r.over, cert.Subject)
 		}
 	}
 }
@@ -133,7 +133,7 @@ func TestTheCAPageOffersLanewaysRootCertificate(t *testing.T) {
 func TestTheCAPageOffersAnIOSProfileHoldingTheRootCertificate(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "ca-profile.example.test")
-	dash := "laneway.ca-profile.example.test"
+	dash := "barn.ca-profile.example.test"
 	_, page := plainGet(t, d, dash, "/ca")
 
 	res, body := plainGet(t, d, dash, caLink(t, page, "Download the profile"))
@@ -156,14 +156,14 @@ func TestTheCAPageOffersAnIOSProfileHoldingTheRootCertificate(t *testing.T) {
 	}
 	payload := profile.PayloadContent[0]
 	if payload.PayloadType != "com.apple.security.root" || !bytes.Equal(payload.PayloadContent, rootCA(t, d).Raw) {
-		t.Fatalf("the profile's payload is a %q, want Laneway's root CA as com.apple.security.root", payload.PayloadType)
+		t.Fatalf("the profile's payload is a %q, want Barn's root CA as com.apple.security.root", payload.PayloadType)
 	}
 }
 
 func TestNoCAPageResponseHoldsAPrivateKey(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "ca-key.example.test")
-	dash := "laneway.ca-key.example.test"
+	dash := "barn.ca-key.example.test"
 	key, err := os.ReadFile(filepath.Join(filepath.Dir(d.Paths.CARootCert()), "root.key"))
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestTheDaemonStatusNamesTheRootDomainAndTheCAPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.RootDomain != "ca-status.example.test" || info.CAPage != "http://laneway.ca-status.example.test/ca" {
+	if info.RootDomain != "ca-status.example.test" || info.CAPage != "http://barn.ca-status.example.test/ca" {
 		t.Fatalf("rootDomain %q, caPage %q; want the Root Domain and its plain-HTTP CA page", info.RootDomain, info.CAPage)
 	}
 }
@@ -237,12 +237,12 @@ func TestTheDashboardsQRCodeOpensTheCAPage(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "ca-qr.example.test")
 
-	res := d.Get("https://laneway.ca-qr.example.test/ca/qr.svg")
+	res := d.Get("https://barn.ca-qr.example.test/ca/qr.svg")
 
 	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "image/svg+xml") {
 		t.Fatalf("status %d (%s), want an SVG:\n%s", res.StatusCode, res.Header.Get("Content-Type"), res.Body)
 	}
-	if got := decodeQR(t, res.Body); got != "http://laneway.ca-qr.example.test/ca" {
+	if got := decodeQR(t, res.Body); got != "http://barn.ca-qr.example.test/ca" {
 		t.Fatalf("the QR code opens %q, want the CA page over plain HTTP", got)
 	}
 }

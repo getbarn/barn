@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
-	"github.com/lanewayhq/laneway/internal/testkit/pgwire"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit/pgwire"
 )
 
 // assertEmptyPostgresDatabase fails the test unless the database db exists
@@ -80,7 +80,7 @@ func TestTheTestDbVariableNamesTheWorktreesTestDatabaseCutToPostgresLimit(t *tes
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "tdb-long").
 		WriteFile(".gitignore", ".env\n").
-		WriteFile("laneway.toml", "[database]\nengine = \"postgres\"\ntest = \"on\"\n\n"+
+		WriteFile("barn.toml", "[database]\nengine = \"postgres\"\ntest = \"on\"\n\n"+
 			"[env]\nDB_DATABASE = \"{db}\"\nDB_TEST_DATABASE = \"{test_db}\"\n").
 		Commit("declare a Postgres database with Test Databases")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
@@ -129,7 +129,7 @@ func TestEachWorktreeGetsTheMainWorktreesEnvTestingPointedAtItsTestDatabase(t *t
 	d := testkit.StartDaemon(t)
 	repo := gitfixture.New(t, "tdb-env").
 		WriteFile(".gitignore", ".env\n.env.testing\n").
-		WriteFile("laneway.toml", "[database]\nengine = \"postgres\"\ntest = \"on\"\n\n"+
+		WriteFile("barn.toml", "[database]\nengine = \"postgres\"\ntest = \"on\"\n\n"+
 			"[env]\nDB_HOST = \"{db_host}\"\nDB_DATABASE = \"{db}\"\n").
 		Commit("declare a Postgres database with Test Databases").
 		WriteFile(".env.testing", "APP_ENV=testing\n# the tests' database\nDB_DATABASE=laravel_testing\n")
@@ -210,12 +210,12 @@ func TestSetupStepsKnowTheWorktreesTestDatabase(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := postgresProject(t, "tdb-steps", `test = "on"`).
-		WriteFile("laneway.local.toml", "[worktree]\non_create = [\"echo \\\"$LANEWAY_TEST_DB\\\" > test-db.txt\"]\n")
+		WriteFile("barn.local.toml", "[worktree]\non_create = [\"echo \\\"$BARN_TEST_DB\\\" > test-db.txt\"]\n")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 
 	d.MustRunCLI(repo.Dir, "worktree", "ready")
 
 	if got := readFile(t, filepath.Join(repo.Dir, "test-db.txt")); got != "tdb_steps_test\n" {
-		t.Fatalf("LANEWAY_TEST_DB in a setup step = %q, want tdb_steps_test", got)
+		t.Fatalf("BARN_TEST_DB in a setup step = %q, want tdb_steps_test", got)
 	}
 }

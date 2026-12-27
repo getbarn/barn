@@ -15,7 +15,7 @@ func TestReleaseInstaller(t *testing.T) {
 			dir := t.TempDir()
 			cmd := exec.Command("sh", "testdata/installer.sh", scenario)
 			cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"),
-				"LANEWAY_INSTALL_DIR="+filepath.Join(dir, "bin"), "LANEWAY_BASE_URL=file://"+dir)
+				"BARN_INSTALL_DIR="+filepath.Join(dir, "bin"), "BARN_BASE_URL=file://"+dir)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}

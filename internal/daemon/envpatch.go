@@ -7,12 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/envpatch"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/envpatch"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // envFileName is the env file the Env Patch goes into.
@@ -134,7 +134,7 @@ func (d *Daemon) envPatchVars(p registry.Project, w worktreeRef, cfg recipe.Reso
 // Database. A linked Worktree without one gets a copy of the main
 // Worktree's. The plan is empty when Test Databases are off or there are no
 // templates. Unless the tests read the file over .env (TestEnv.Layered),
-// Laneway never makes it from nothing: when neither the Worktree nor the
+// Barn never makes it from nothing: when neither the Worktree nor the
 // main Worktree has one, test config is left alone and warning says why
 // the tests won't use the Test Database.
 func (d *Daemon) planTestEnvPatch(p registry.Project, w worktreeRef) (plan envpatch.Plan, warning string, err error) {
@@ -171,8 +171,8 @@ func (d *Daemon) planTestEnvPatch(p registry.Project, w worktreeRef) (plan envpa
 // testEnvWarning is the setup warning for a Worktree whose tests won't use
 // its Test Database testDB because there is no test env file name to patch.
 func testEnvWarning(p registry.Project, name, testDB string) string {
-	return fmt.Sprintf("the main Worktree has no %s, so Laneway left this Worktree's test config alone and its tests "+
-		"don't use its Test Database %s; create %s and it is patched the next time the Worktree starts or `lane link` runs",
+	return fmt.Sprintf("the main Worktree has no %s, so Barn left this Worktree's test config alone and its tests "+
+		"don't use its Test Database %s; create %s and it is patched the next time the Worktree starts or `barn link` runs",
 		name, testDB, filepath.Join(p.Path, name))
 }
 
@@ -213,7 +213,7 @@ func (d *Daemon) applyPlan(p registry.Project, plan envpatch.Plan) error {
 		return err
 	}
 	if plan.Backup != "" {
-		err := gitrepo.Exclude(p.Path, "*"+envpatch.BackupSuffix, "Laneway's backups of the env files it patches (they hold secrets)")
+		err := gitrepo.Exclude(p.Path, "*"+envpatch.BackupSuffix, "Barn's backups of the env files it patches (they hold secrets)")
 		if err != nil {
 			d.log.Warn("excluding Env Patch backups from git", "project", p.Name, "err", err)
 		}

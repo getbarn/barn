@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/config"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/config"
 )
 
 // A Project's config may name Plugins it uses (plugins = [...]). One in the
 // Catalog is fetched like any other Catalog Plugin the Project needs; any
 // other is only ever added by hand (spec #48, ADR-0007), so that committed
-// config can never make Laneway run code from just any repository.
+// config can never make Barn run code from just any repository.
 
 // namedPlugin is a Plugin a Project's config names that isn't installed.
 type namedPlugin struct {
@@ -42,17 +42,17 @@ func (d *Daemon) missingNamedPlugins(dir string) []namedPlugin {
 }
 
 // addByHand is how to add a Plugin outside the Catalog.
-const addByHand = "add it by hand with `lane plugin add github.com/<owner>/<repo>` (or `lane plugin add <dir>`) and run `lane link` again, or remove it from plugins"
+const addByHand = "add it by hand with `barn plugin add github.com/<owner>/<repo>` (or `barn plugin add <dir>`) and run `barn link` again, or remove it from plugins"
 
 // notInCatalogError says that Plugins the Project's config names aren't
-// installed and aren't in the Catalog, so Laneway won't fetch them, and how
+// installed and aren't in the Catalog, so Barn won't fetch them, and how
 // to add them by hand.
 func notInCatalogError(plugins []namedPlugin) error {
 	var b strings.Builder
 	for _, p := range plugins {
 		fmt.Fprintf(&b, "%s: plugins names %s, but no Plugin %s is installed, and it isn't in the Catalog\n", p.file, p.name, p.name)
 	}
-	b.WriteString("Laneway fetches only Catalog Plugins by itself, so that config, such as a committed laneway.toml, can never make it run code from just any repository; ")
+	b.WriteString("Barn fetches only Catalog Plugins by itself, so that config, such as a committed barn.toml, can never make it run code from just any repository; ")
 	b.WriteString("if you trust the Plugin, " + addByHand)
 	return &api.Error{Code: api.CodeInvalidConfig, Message: b.String()}
 }
@@ -65,7 +65,7 @@ func uncheckedNamedError(plugins []namedPlugin, why error, remedy string) error 
 	for _, p := range plugins {
 		fmt.Fprintf(&b, "%s: plugins names %s, but no Plugin %s is installed\n", p.file, p.name, p.name)
 	}
-	fmt.Fprintf(&b, "Laneway couldn't check whether the Catalog has it: %v\n", why)
-	b.WriteString("once Laneway can reach the Catalog, " + remedy + "; if the Plugin isn't in the Catalog, " + addByHand)
+	fmt.Fprintf(&b, "Barn couldn't check whether the Catalog has it: %v\n", why)
+	b.WriteString("once Barn can reach the Catalog, " + remedy + "; if the Plugin isn't in the Catalog, " + addByHand)
 	return &api.Error{Code: api.CodePluginsUnavailable, Message: b.String()}
 }

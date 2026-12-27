@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // aliasDomain is an Alias's Domain: <alias>.<project>.<Root Domain>.

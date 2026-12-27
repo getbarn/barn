@@ -7,12 +7,12 @@ import (
 	"io"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/client"
-	"github.com/lanewayhq/laneway/internal/plugin"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/client"
+	"github.com/getbarn/barn/internal/plugin"
 )
 
-// runPluginUpdate is `lane plugin update [name] [--yes]`: it updates the
+// runPluginUpdate is `barn plugin update [name] [--yes]`: it updates the
 // installed Catalog Plugins (or only name) to the latest release the
 // Catalog lists that every version pin allows. An update that asks for
 // capabilities the installed version doesn't have needs confirming first.
@@ -33,7 +33,7 @@ func runPluginUpdate(ctx context.Context, env Env, args []string) error {
 		}
 	}
 	if fs.NArg() > 0 {
-		return usageError{"name at most one Plugin: `lane plugin update [name]`"}
+		return usageError{"name at most one Plugin: `barn plugin update [name]`"}
 	}
 	c, err := apiClient(env)
 	if err != nil {
@@ -83,7 +83,7 @@ func updateFromCatalog(ctx context.Context, env Env, c *client.Client, name stri
 	if needsConfirming(preview.Updates) && !yes {
 		printUpdates(env.Stdout, preview.Updates)
 		if !confirm(env, "Update? [y/N] ") {
-			return errors.New("nothing was updated; run `lane plugin update --yes` to update without asking")
+			return errors.New("nothing was updated; run `barn plugin update --yes` to update without asking")
 		}
 	}
 	res, err := c.UpdatePlugins(ctx, api.UpdatePluginsRequest{Name: name, Confirmed: preview.Updates})
@@ -104,7 +104,7 @@ func printOutOfDate(w io.Writer, files []api.OutOfDateFile) {
 	if len(files) == 0 {
 		return
 	}
-	fmt.Fprintln(w, "Generated files are out of date; Laneway doesn't change them itself.")
+	fmt.Fprintln(w, "Generated files are out of date; Barn doesn't change them itself.")
 	type key struct{ worktree, plugin string }
 	var order []key
 	paths := map[key][]string{}
@@ -116,7 +116,7 @@ func printOutOfDate(w io.Writer, files []api.OutOfDateFile) {
 		paths[k] = append(paths[k], f.Path)
 	}
 	for _, k := range order {
-		fmt.Fprintf(w, "  In %s, run `lane generate %s` to update %s\n", k.worktree, k.plugin, andList(paths[k]))
+		fmt.Fprintf(w, "  In %s, run `barn generate %s` to update %s\n", k.worktree, k.plugin, andList(paths[k]))
 	}
 }
 
@@ -155,7 +155,7 @@ func printUpdateWarnings(env Env, warnings []string) {
 }
 
 // printPluginUpdates shows the installed Plugins' available updates, for
-// `lane status`. Status doesn't fail when they can't be listed.
+// `barn status`. Status doesn't fail when they can't be listed.
 func printPluginUpdates(ctx context.Context, env Env, c *client.Client) {
 	plugins, err := c.Plugins(ctx)
 	if err != nil {
@@ -171,7 +171,7 @@ func printPluginUpdates(ctx context.Context, env Env, c *client.Client) {
 		return
 	}
 	fmt.Fprintln(env.Stdout)
-	fmt.Fprintln(env.Stdout, "Plugin updates are available; run `lane plugin update`:")
+	fmt.Fprintln(env.Stdout, "Plugin updates are available; run `barn plugin update`:")
 	for _, u := range updates {
 		fmt.Fprintf(env.Stdout, "  %s %s → %s\n", u.Name, u.From, u.To)
 	}

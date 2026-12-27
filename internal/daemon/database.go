@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/database"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/database"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // databaseEngine is the Engine of the database config describes, or nil if
@@ -84,7 +84,7 @@ func (d *Daemon) databaseStep(p registry.Project, w worktreeRef, cfg recipe.Reso
 func (d *Daemon) startService(ctx context.Context, svc recipe.Service, out io.Writer) (database.Server, func(), error) {
 	e, ok := d.plugins.Engines().Lookup(svc.Engine)
 	if !ok {
-		return database.Server{}, nil, fmt.Errorf("Laneway has no Service %q", svc.Engine)
+		return database.Server{}, nil, fmt.Errorf("Barn has no Service %q", svc.Engine)
 	}
 	d.serveServices([]recipe.Service{svc})
 	if _, err := d.registry.PlanService(svc, e.Ports(svc.Version)); err != nil {

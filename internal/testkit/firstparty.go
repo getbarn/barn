@@ -12,17 +12,18 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/engine"
 )
 
 // The first-party Plugins (Laravel, Rails, Vite, the Engines, the Harness
-// Generators) live in lanewayhq/plugins, not in Laneway. Tests get them from
-// that repository's Go module, at the version go.mod pins: testkit builds
-// each Plugin's module from its source for wasip1, as a release of it holds
-// it, and test daemons fetch them from a test Catalog listing them all (see
-// FirstPartyCatalog), as they would from lanewayhq's. Bumping the pin (`go
-// get github.com/lanewayhq/plugins@<commit or tag>`) is how Laneway's tests
-// pick up a change to a first-party Plugin.
+// Generators) live in the separate plugins repository, not in Barn. Tests get
+// them from that repository's Go module, at the version go.mod pins
+// (currently github.com/lanewayhq/plugins until github.com/getbarn/plugins is
+// published): testkit builds each Plugin's module from its source for wasip1,
+// as a release of it holds it, and test daemons fetch them from a test Catalog
+// listing them all (see FirstPartyCatalog). Bumping the pin (`go get
+// github.com/lanewayhq/plugins@<commit or tag>`) is how Barn's tests pick up a
+// change to a first-party Plugin.
 
 // firstPartyModule is the Go module the first-party Plugins are in.
 const firstPartyModule = "github.com/lanewayhq/plugins"
@@ -35,7 +36,7 @@ var firstPartySource = sync.OnceValues(func() (struct{ dir, version string }, er
 	var src struct{ dir, version string }
 	gomod, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
-		return src, fmt.Errorf("finding Laneway's module: %w", err)
+		return src, fmt.Errorf("finding Barn's module: %w", err)
 	}
 	cmd := exec.Command("go", "mod", "download", "-json", firstPartyModule)
 	cmd.Dir = filepath.Dir(strings.TrimSpace(string(gomod)))
@@ -205,7 +206,7 @@ func buildFirstParty(dir, version, name string) ([]byte, error) {
 }
 
 // PublishFirstParty adds every first-party Plugin to the Catalog, as
-// lanewayhq's Catalog lists them.
+// getbarn's Catalog lists them.
 func (c *Catalog) PublishFirstParty() {
 	c.t.Helper()
 	for _, name := range FirstPartyPlugins(c.t) {

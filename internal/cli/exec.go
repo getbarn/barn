@@ -9,9 +9,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/lanewayhq/laneway/internal/dotenv"
+	"github.com/getbarn/barn/internal/dotenv"
 
-	"github.com/lanewayhq/laneway/internal/runtimes"
+	"github.com/getbarn/barn/internal/runtimes"
 )
 
 // exitNotFound is the shell's exit code for a command that wasn't found.
@@ -40,7 +40,7 @@ func runExec(ctx context.Context, env Env, args []string) error {
 		args = args[1:]
 	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		usage := "Usage: lane exec [--worktree <name>] [--] <command> [args...]"
+		usage := "Usage: barn exec [--worktree <name>] [--] <command> [args...]"
 		if len(args) == 0 {
 			return usageError{"missing command; " + usage}
 		}
@@ -64,7 +64,7 @@ func runExec(ctx context.Context, env Env, args []string) error {
 	}
 	rt := runtimes.Environ(ctx, dir, vars)
 	for _, w := range rt.Warnings {
-		fmt.Fprintf(env.Stderr, "lane exec: warning: %s\n", w)
+		fmt.Fprintf(env.Stderr, "barn exec: warning: %s\n", w)
 	}
 	path, err := rt.LookPath(args[0])
 	if err != nil {

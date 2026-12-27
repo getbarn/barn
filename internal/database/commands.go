@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/naming"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/naming"
 )
 
 // Server is how to reach the Service an Engine's databases live in.
@@ -46,7 +46,7 @@ func (c Commands) Exists(ctx context.Context, db string) (bool, error) {
 	return strings.TrimSpace(out) != "", err
 }
 
-// Create creates db, empty. If ctx ends while the command runs, Laneway
+// Create creates db, empty. If ctx ends while the command runs, Barn
 // stops waiting but the command runs on in the container.
 func (c Commands) Create(ctx context.Context, db string) error {
 	_, err := c.run(ctx, "create", c.Engine.Database.Create, "db", db)
@@ -54,7 +54,7 @@ func (c Commands) Create(ctx context.Context, db string) error {
 }
 
 // Clone creates to as a copy of from. If ctx ends while the command runs,
-// Laneway stops waiting but the command runs on in the container, which
+// Barn stops waiting but the command runs on in the container, which
 // leaves to complete or not there (engine.Databases).
 func (c Commands) Clone(ctx context.Context, from, to string) error {
 	_, err := c.run(ctx, "clone", c.Engine.Database.Clone, "from", from, "to", to)
@@ -77,7 +77,7 @@ func (c Commands) Databases(ctx context.Context) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
-// safeName is what a database name Laneway made looks like (package naming),
+// safeName is what a database name Barn made looks like (package naming),
 // which the manifest's commands put into SQL and shell scripts as it is.
 var safeName = regexp.MustCompile(`^[a-z0-9_]+$`)
 
@@ -91,7 +91,7 @@ func (c Commands) run(ctx context.Context, op string, cmd []string, names ...str
 	values := map[string]string{}
 	for i := 0; i+1 < len(names); i += 2 {
 		if !safeName.MatchString(names[i+1]) {
-			return "", fmt.Errorf("%q isn't a database name Laneway makes: only lowercase letters, digits and _", names[i+1])
+			return "", fmt.Errorf("%q isn't a database name Barn makes: only lowercase letters, digits and _", names[i+1])
 		}
 		values[names[i]] = names[i+1]
 	}

@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // Plugins' hooks on lifecycle events (ADR-0007). A hook fires only in
@@ -88,7 +88,7 @@ type occurrence struct {
 	// wholeProject is true for an event about the whole Project (Link,
 	// Unlink, Service events): the event names no Worktree.
 	wholeProject bool
-	// gone is why the Worktree (or Project) has no .env Laneway manages
+	// gone is why the Worktree (or Project) has no .env Barn manages
 	// any more, such as "the Worktree was removed"; "" while it has. Exec
 	// effects then run in the main Worktree.
 	gone string
@@ -161,7 +161,7 @@ func (d *Daemon) fireHooks(o occurrence) {
 
 // worktreeHooks is an occurrence of event in the Worktree w of the Project
 // p, whose hooks' warnings join w's setup's (see Preparer.AddWarning), as
-// `lane worktree ready` and `lane status` show them, and the daemon log.
+// `barn worktree ready` and `barn status` show them, and the daemon log.
 func (d *Daemon) worktreeHooks(event string, p registry.Project, w worktreeRef) occurrence {
 	return occurrence{event: event, project: p, worktree: w, warn: func(warning string) {
 		d.log.Warn(plugin.EventTitle(event)+" hook", "project", p.Name, "worktree", w.dir, "warning", warning)

@@ -52,7 +52,7 @@ function showResult(a, res) {
   const close = h("button", { type: "button" }, "Close");
   const dialog = modal({
     title: a.label,
-    subtitle: h("span", { class: "mono" }, `lane ${a.plugin} ${[a.command, ...(a.args ?? [])].join(" ")}`),
+    subtitle: h("span", { class: "mono" }, `barn ${a.plugin} ${[a.command, ...(a.args ?? [])].join(" ")}`),
     className: "result",
     body: [
       ...(res.effects ?? []).map((e) => h("div", {},

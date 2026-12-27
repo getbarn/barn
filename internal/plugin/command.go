@@ -8,12 +8,12 @@ import (
 // callCommand runs one of a Plugin's commands (see sdk.CallCommand).
 const callCommand = "command"
 
-// CommandDecl is a command a Plugin adds, run as `lane <plugin> <name>
+// CommandDecl is a command a Plugin adds, run as `barn <plugin> <name>
 // [args...]` in the current Worktree. Its module answers sdk.CallCommand for
 // the name with effects.
 type CommandDecl struct {
 	Name string `json:"name"`
-	// Summary says what it does, in `lane <plugin> --help`.
+	// Summary says what it does, in `barn <plugin> --help`.
 	Summary string `json:"summary"`
 }
 
@@ -24,7 +24,7 @@ func (m Manifest) validateCommands() error {
 	}
 	for i, c := range m.Commands {
 		if c.Summary == "" {
-			return fmt.Errorf("commands[%d] (%s): summary isn't set; say what the command does, for `lane %s --help`", i, c.Name, m.Name)
+			return fmt.Errorf("commands[%d] (%s): summary isn't set; say what the command does, for `barn %s --help`", i, c.Name, m.Name)
 		}
 	}
 	return nil
@@ -38,7 +38,7 @@ func (m Manifest) validateCommands() error {
 // A command's result isn't reused, unlike a Recipe's: the developer runs it
 // to have it run.
 func (h *Host) Command(p Plugin, command string, args []string, dir string) ([]Effect, error) {
-	what := fmt.Sprintf("the command `lane %s %s`", p.Name, command)
+	what := fmt.Sprintf("the command `barn %s %s`", p.Name, command)
 	if !p.HasCommand(command) {
 		return nil, fmt.Errorf("Plugin %s has no command %s", p.Name, command)
 	}

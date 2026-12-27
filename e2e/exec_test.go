@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 func TestExecRunsACommandInTheWorktreeWithItsRuntimes(t *testing.T) {
@@ -65,7 +65,7 @@ func TestExecOutsideALinkedRepositoryFails(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("exec in an unlinked repository succeeded:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "lane link")
+	assertContains(t, res.Stderr, "barn link")
 }
 
 func TestExecWithoutACommandIsAUsageError(t *testing.T) {

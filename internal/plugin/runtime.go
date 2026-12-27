@@ -20,7 +20,7 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 
-	"github.com/lanewayhq/laneway/internal/gitrepo"
+	"github.com/getbarn/barn/internal/gitrepo"
 )
 
 // projectMount is where a module sees the Project's directory: read-only, and
@@ -35,7 +35,7 @@ const mainMount = "/main"
 // the error of a call that failed.
 const maxStderr = 8 << 10
 
-// request is what Laneway sends a module (see sdk.Request).
+// request is what Barn sends a module (see sdk.Request).
 type request struct {
 	APIVersion int    `json:"api_version"`
 	Call       string `json:"call"`
@@ -277,7 +277,7 @@ func (rt *runtime) compileLocked(p Plugin) (wazero.CompiledModule, error) {
 	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != p.SHA256 {
-		return nil, fmt.Errorf("its module isn't the one it had when added (SHA-256 %s); add it again with `lane plugin add %s`", p.SHA256, p.Source)
+		return nil, fmt.Errorf("its module isn't the one it had when added (SHA-256 %s); add it again with `barn plugin add %s`", p.SHA256, p.Source)
 	}
 	mod, err = rt.wasm.CompileModule(context.Background(), data)
 	if err != nil {
@@ -358,6 +358,13 @@ func newRecordingFS(root string) *recordingFS {
 }
 
 func (r *recordingFS) Open(name string) (fs.File, error) {
+	// Plugins built against github.com/lanewayhq/plugins/sdk open
+	// laneway.toml / laneway.local.toml; always map those directly to Barn's
+	// config files so plugins never diverge from the config Barn itself reads,
+	// and record the resolved file's stat so call caching invalidates properly.
+	if mapped, ok := legacyConfigAlias(name); ok {
+		name = mapped
+	}
 	file := filepath.Join(r.root, filepath.FromSlash(name))
 	r.mu.Lock()
 	if _, ok := r.reads[file]; !ok {
@@ -365,6 +372,17 @@ func (r *recordingFS) Open(name string) (fs.File, error) {
 	}
 	r.mu.Unlock()
 	return r.fsys.Open(name)
+}
+
+func legacyConfigAlias(name string) (string, bool) {
+	switch name {
+	case "laneway.toml":
+		return "barn.toml", true
+	case "laneway.local.toml":
+		return "barn.local.toml", true
+	default:
+		return "", false
+	}
 }
 
 func (r *recordingFS) recorded() map[string]fileState {

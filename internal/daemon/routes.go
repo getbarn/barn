@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/lanewayhq/laneway/internal/api"
+	"github.com/getbarn/barn/internal/api"
 )
 
 // routes is the single place API routes are registered. Handlers decode the

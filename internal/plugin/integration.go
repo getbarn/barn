@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // IntegrationDecl is an Integration a Plugin adds: its name and the
@@ -32,7 +32,7 @@ func validateIntegrations(integrations []IntegrationDecl) error {
 }
 
 // integrationsTaken fails when p adds an Integration of a name another
-// installed Plugin's Integrations have, since the Recipe Resolver and `lane
+// installed Plugin's Integrations have, since the Recipe Resolver and `barn
 // info` know Integrations by name.
 func (h *Host) integrationsTaken(p Plugin) error {
 	taken := map[string]string{} // Integration name → who has it
@@ -86,7 +86,7 @@ type pluginIntegration struct {
 // integrationResponse is a module's answer to an Integration call (see
 // sdk.IntegrationResult).
 type integrationResponse struct {
-	// Layer is keyed like laneway.toml.
+	// Layer is keyed like barn.toml.
 	Layer    json.RawMessage `json:"layer"`
 	Warnings []string        `json:"warnings"`
 }

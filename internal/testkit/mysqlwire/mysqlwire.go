@@ -1,6 +1,6 @@
 // Package mysqlwire is a small MySQL client: just enough of the client/server
-// protocol for the tests to read and change databases in Laneway's MySQL
-// Service, as an app would. Laneway itself carries no MySQL client: it
+// protocol for the tests to read and change databases in Barn's MySQL
+// Service, as an app would. Barn itself carries no MySQL client: it
 // manages databases with the commands in the MySQL Engine's manifest, run
 // inside the Service's container (package engine). It logs in
 // (caching_sha2_password, including the RSA exchange a plain-TCP connection
@@ -47,7 +47,7 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s (MySQL error %d, SQLSTATE %s)", e.Message, e.Code, e.State)
 }
 
-// Error codes Laneway acts on.
+// Error codes Barn acts on.
 const (
 	// BadDatabase: unknown database.
 	BadDatabase = 1049

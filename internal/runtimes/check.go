@@ -250,7 +250,7 @@ func checkRuby(ruby Runtime, g gemfile) []Warning {
 
 // installHint suggests how to get a Runtime matching constraint with mise.
 func installHint(runtime, constraint string) string {
-	return fmt.Sprintf("install a matching version with mise: `mise use %s@%s` (Laneway never installs Runtimes)",
+	return fmt.Sprintf("install a matching version with mise: `mise use %s@%s` (Barn never installs Runtimes)",
 		runtime, suggestedVersion(constraint))
 }
 

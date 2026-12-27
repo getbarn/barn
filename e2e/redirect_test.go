@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 func TestAPageLoadOnAWorktreesDomainGoesToItsPrimaryDomain(t *testing.T) {

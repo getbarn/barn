@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// staleEnv is a hand-written .env whose Laneway-owned APP_URL is in the Env
-// Patch, and whose other keys name hosts Laneway served or never served.
-// The values are secrets as far as Laneway knows, so none may be shown.
+// staleEnv is a hand-written .env whose Barn-owned APP_URL is in the Env
+// Patch, and whose other keys name hosts Barn served or never served.
+// The values are secrets as far as Barn knows, so none may be shown.
 const staleEnv = `APP_URL=http://localhost
 VITE_WEBSITE_URL="https://glowyfly-website.localhost"
 APP_KEY=base64:s3cr3t-app-key
@@ -36,7 +36,7 @@ func staleEnvKeys(t *testing.T, info map[string]any) [][2]string {
 func TestInfoListsEnvKeysOutsideTheEnvPatchThatNameLocalhostUnderACustomRootDomain(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
-	// LEGACY_HOST is in the Env Patch, so Laneway owns it even though its
+	// LEGACY_HOST is in the Env Patch, so Barn owns it even though its
 	// value names .localhost.
 	repo := envProject(t, "stale-info", `APP_URL = "{url}"`+"\n"+`LEGACY_HOST = "legacy.localhost"`+"\n").
 		WriteFile(".env", staleEnv)
@@ -150,7 +150,7 @@ func equalPairs(a, b [][2]string) bool {
 	return true
 }
 
-// On WSL2, asking Windows whether it trusts Laneway's CA can take seconds.
+// On WSL2, asking Windows whether it trusts Barn's CA can take seconds.
 // The checks doctor runs after that still get their own time to ask the
 // daemon.
 func TestDoctorListsStaleEnvKeysAfterASlowCACheck(t *testing.T) {

@@ -1,4 +1,4 @@
-// Package testkit is Seam 1 from the spec: it runs a real Laneway daemon in a
+// Package testkit is Seam 1 from the spec: it runs a real Barn daemon in a
 // temporary home directory so tests can drive it through its API and the CLI,
 // and observe only what is visible from outside the daemon.
 //
@@ -20,16 +20,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/cli"
-	"github.com/lanewayhq/laneway/internal/client"
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/paths"
-	"github.com/lanewayhq/laneway/internal/platform/platformtest"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/cli"
+	"github.com/getbarn/barn/internal/client"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/paths"
+	"github.com/getbarn/barn/internal/platform/platformtest"
 )
 
 // Option adjusts the daemon's Config before every start, including restarts.
@@ -50,7 +50,7 @@ func WithClock(c clock.Clock) Option {
 
 // WithPersonalConfig writes content as the developer's personal config
 // (config.toml) before the daemon first starts, as if they had written it,
-// such as `root_domain = "lw.example.test"`. Tests may change the file later
+// such as `root_domain = "barn.example.test"`. Tests may change the file later
 // and restart: it is written only once.
 func WithPersonalConfig(content string) Option {
 	var once sync.Once
@@ -77,7 +77,7 @@ type Daemon struct {
 	Home string
 	// Paths is where the daemon keeps its state and socket.
 	Paths paths.Paths
-	// Platform is what the CLI uses instead of the real machine, so `lane
+	// Platform is what the CLI uses instead of the real machine, so `barn
 	// install`, `doctor` and `open` never run sudo, touch a trust store or
 	// systemd, or open a browser. Tests set it up and inspect it.
 	Platform *platformtest.Fake
@@ -115,13 +115,13 @@ func StartDaemon(t testing.TB, opts ...Option) *Daemon {
 	}
 	// Unix socket paths are limited to ~108 bytes, and t.TempDir() paths can
 	// exceed that, so the runtime dir gets a short name of its own.
-	runtimeDir, err := os.MkdirTemp("", "laneway-test-")
+	runtimeDir, err := os.MkdirTemp("", "barn-test-")
 	if err != nil {
 		t.Fatalf("testkit: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(runtimeDir) })
 
-	bin := filepath.Join(home, ".laneway-test", "bin")
+	bin := filepath.Join(home, ".barn-test", "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatalf("testkit: %v", err)
 	}
@@ -241,10 +241,10 @@ func (r CLIResult) Output() string {
 }
 
 // cliTimeout bounds one CLI invocation, so a command that wrongly blocks
-// (such as a second `lane daemon` that started) fails instead of hanging.
+// (such as a second `barn daemon` that started) fails instead of hanging.
 const cliTimeout = 15 * time.Second
 
-// RunCLI runs `lane <args...>` in-process with dir as its working directory
+// RunCLI runs `barn <args...>` in-process with dir as its working directory
 // and the daemon's home as its environment.
 func (d *Daemon) RunCLI(dir string, args ...string) CLIResult {
 	d.t.Helper()
@@ -298,14 +298,14 @@ func (d *Daemon) MustRunCLI(dir string, args ...string) CLIResult {
 	d.t.Helper()
 	res := d.RunCLI(dir, args...)
 	if res.ExitCode != 0 {
-		d.t.Fatalf("lane %s exited %d\nstdout:\n%s\nstderr:\n%s",
+		d.t.Fatalf("barn %s exited %d\nstdout:\n%s\nstderr:\n%s",
 			strings.Join(args, " "), res.ExitCode, res.Stdout, res.Stderr)
 	}
 	return res
 }
 
 // SetRootDomain makes root the running daemon's Root Domain through its API
-// (POST /v1/root-domain), as `lane root-domain set` does, and returns what
+// (POST /v1/root-domain), as `barn root-domain set` does, and returns what
 // that did. Like the API, it doesn't write the personal config, so a
 // restart goes back to the Root Domain there.
 func (d *Daemon) SetRootDomain(root string) api.RootDomainResponse {

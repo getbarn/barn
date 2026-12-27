@@ -154,7 +154,7 @@ func (e *Docker) pull(ctx context.Context, image string) error {
 	return sc.Err()
 }
 
-// inspected is the part of a container inspection Laneway reads.
+// inspected is the part of a container inspection Barn reads.
 type inspected struct {
 	Config struct {
 		Image  string
@@ -205,7 +205,7 @@ func (e *Docker) Running(ctx context.Context, name string, port int) (string, bo
 
 // imageLabel records the image a container was created from, as Start was
 // given it: engines may report Config.Image differently, such as by ID.
-const imageLabel = "dev.laneway.image"
+const imageLabel = "dev.getbarn.image"
 
 // createdFrom is the image the inspected container was created from.
 func createdFrom(c inspected) string {
@@ -266,7 +266,7 @@ func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
 }
 
 func (e *Docker) create(ctx context.Context, spec Spec) error {
-	// Loopback only, on ports the engine picks: Laneway owns the Service's
+	// Loopback only, on ports the engine picks: Barn owns the Service's
 	// real port and forwards to this one.
 	bindings, exposed := map[string]any{}, map[string]any{}
 	for _, p := range append([]int{spec.Port}, spec.ExtraPorts...) {
@@ -305,7 +305,7 @@ func (e *Docker) Stop(ctx context.Context, name string) error {
 }
 
 // Remove deletes the named container, stopping it first, and its named
-// volume (if any). Laneway itself never removes Services; tests clean up with
+// volume (if any). Barn itself never removes Services; tests clean up with
 // it.
 func (e *Docker) Remove(ctx context.Context, name, volume string) error {
 	err := e.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(name), url.Values{"force": {"1"}, "v": {"1"}}, nil, nil)

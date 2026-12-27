@@ -16,10 +16,10 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/caddyserver/caddy/v2/modules/caddytls"
 
-	"github.com/lanewayhq/laneway/internal/rootdomain"
+	"github.com/getbarn/barn/internal/rootdomain"
 )
 
-// Two small Caddy modules connect the fixed Caddy config to Laneway: a handler
+// Two small Caddy modules connect the fixed Caddy config to Barn: a handler
 // that asks the Router where each request goes, and a permission check for
 // on-demand certificates.
 
@@ -28,7 +28,7 @@ func init() {
 	caddy.RegisterModule(certPermission{})
 }
 
-// routeHandler (http.handlers.laneway) runs before reverse_proxy. It answers
+// routeHandler (http.handlers.barn) runs before reverse_proxy. It answers
 // requests for unknown Domains itself, and for .localhost names while the
 // Root Domain is another one, and otherwise tells reverse_proxy which
 // upstream to dial.
@@ -42,7 +42,7 @@ type routeHandler struct {
 }
 
 func (routeHandler) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{ID: "http.handlers.laneway", New: func() caddy.Module { return new(routeHandler) }}
+	return caddy.ModuleInfo{ID: "http.handlers.barn", New: func() caddy.Module { return new(routeHandler) }}
 }
 
 func (h *routeHandler) Provision(caddy.Context) error {
@@ -82,12 +82,12 @@ func (h *routeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 		return nil
 	case errors.Is(err, ErrUnknownDomain):
 		writePage(w, http.StatusNotFound, "Nothing is served here",
-			fmt.Sprintf("Laneway doesn't serve anything at <code>%s</code>.", html.EscapeString(domain)),
-			"Run <code>lane status</code> to see the Linked Projects and their Domains.")
+			fmt.Sprintf("Barn doesn't serve anything at <code>%s</code>.", html.EscapeString(domain)),
+			"Run <code>barn status</code> to see the Linked Projects and their Domains.")
 		return nil
 	case err != nil:
 		writePage(w, http.StatusBadGateway, "Can't reach this Domain's Process",
-			fmt.Sprintf("Laneway couldn't forward the request for <code>%s</code>:", html.EscapeString(domain)),
+			fmt.Sprintf("Barn couldn't forward the request for <code>%s</code>:", html.EscapeString(domain)),
 			"<pre>"+html.EscapeString(err.Error())+"</pre>")
 		return nil
 	}
@@ -136,18 +136,18 @@ func writePage(w http.ResponseWriter, status int, title string, paragraphs ...st
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>%s · Laneway</title></head><body>\n<h1>%s</h1>\n",
+	fmt.Fprintf(w, "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>%s · Barn</title></head><body>\n<h1>%s</h1>\n",
 		html.EscapeString(title), html.EscapeString(title))
 	for _, p := range paragraphs {
 		fmt.Fprintf(w, "<p>%s</p>\n", p)
 	}
-	fmt.Fprint(w, "<p><small>Laneway</small></p>\n</body></html>\n")
+	fmt.Fprint(w, "<p><small>Barn</small></p>\n</body></html>\n")
 }
 
-// certPermission (tls.permission.laneway) allows on-demand certificates,
+// certPermission (tls.permission.barn) allows on-demand certificates,
 // under the localhost Root Domain, for every .localhost name, so unknown
 // names can be shown the "nothing is served here" page. Under any other
-// Root Domain it allows them only for the names Laneway serves
+// Root Domain it allows them only for the names Barn serves
 // (Config.Serves), and for the .localhost names that move to one, for the
 // page naming their new URL: anyone reaching the proxy can't have it issue
 // certificates for any name (ADR-0009).
@@ -160,7 +160,7 @@ type certPermission struct {
 }
 
 func (certPermission) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{ID: "tls.permission.laneway", New: func() caddy.Module { return new(certPermission) }}
+	return caddy.ModuleInfo{ID: "tls.permission.barn", New: func() caddy.Module { return new(certPermission) }}
 }
 
 func (c *certPermission) Provision(caddy.Context) error {
@@ -177,7 +177,7 @@ func (c *certPermission) CertificateAllowed(_ context.Context, name string) erro
 			return nil
 		}
 		if moved := rootdomain.Move(name, rootdomain.Default, root); c.serves != nil && !c.serves(moved) {
-			return fmt.Errorf("Laneway serves nothing at %s, nor at %s under the Root Domain", name, moved)
+			return fmt.Errorf("Barn serves nothing at %s, nor at %s under the Root Domain", name, moved)
 		}
 		return nil
 	}
@@ -185,7 +185,7 @@ func (c *certPermission) CertificateAllowed(_ context.Context, name string) erro
 	case !rootdomain.Covers(root, name):
 		return fmt.Errorf("%s is not %s or a name under it", name, root)
 	case c.serves != nil && !c.serves(name):
-		return fmt.Errorf("Laneway serves nothing at %s", name)
+		return fmt.Errorf("Barn serves nothing at %s", name)
 	}
 	return nil
 }

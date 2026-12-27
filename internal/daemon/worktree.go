@@ -3,9 +3,9 @@ package daemon
 import (
 	"context"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // worktreeInfo describes the Worktree containing dir, which must be inside a
@@ -36,7 +36,7 @@ func (d *Daemon) worktreeInfo(ctx context.Context, dir string) (api.WorktreeInfo
 }
 
 // domainURL is the URL of the page served at domain, as the API and
-// `lane info` give it: "https://shop.localhost/".
+// `barn info` give it: "https://shop.localhost/".
 func domainURL(domain string) string {
 	return "https://" + domain + "/"
 }

@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/client"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/client"
 )
 
 // updateByHand installs what the sources of the Plugins names, added by hand
@@ -49,9 +49,9 @@ func updateByHand(ctx context.Context, env Env, c *client.Client, names []string
 	case 0:
 		return nil
 	case 1:
-		return fmt.Errorf("Plugin %s wasn't updated; run `lane plugin update --yes %s` to update it without asking", declined[0], declined[0])
+		return fmt.Errorf("Plugin %s wasn't updated; run `barn plugin update --yes %s` to update it without asking", declined[0], declined[0])
 	}
-	return fmt.Errorf("Plugins %s weren't updated; run `lane plugin update --yes` to update without asking", andList(declined))
+	return fmt.Errorf("Plugins %s weren't updated; run `barn plugin update --yes` to update without asking", andList(declined))
 }
 
 // orNone is sum, a hash, or "(none)" for a Plugin without a module.

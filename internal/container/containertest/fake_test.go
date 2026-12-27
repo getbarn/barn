@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/container/containertest"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/container/containertest"
 )
 
 // A container's Server starts in the background as Start returns, so the
@@ -37,18 +37,18 @@ func TestAPostgresContainerKeepsWhatItsFirstCommandsMakeWhileItsServerStarts(t *
 		f := containertest.New()
 		name := fmt.Sprintf("pg-%d", i)
 		if _, err := f.Start(ctx, container.Spec{Name: name, Image: "docker.io/library/postgres:18", Port: 5432,
-			Env: []string{"POSTGRES_USER=laneway", "POSTGRES_PASSWORD=secret"}}); err != nil {
+			Env: []string{"POSTGRES_USER=barn", "POSTGRES_PASSWORD=secret"}}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { f.Stop(ctx, name) })
 		psql := func(sql string) string {
-			out, err := f.Exec(ctx, name, []string{"psql", "-U", "laneway", "-d", "postgres", "-tA", "-c", sql})
+			out, err := f.Exec(ctx, name, []string{"psql", "-U", "barn", "-d", "postgres", "-tA", "-c", sql})
 			if err != nil || out.ExitCode != 0 {
 				t.Errorf("container %d: psql -c %q: %v, exit %d: %s", i, sql, err, out.ExitCode, out.Stderr)
 			}
 			return string(out.Stdout)
 		}
-		want := []string{"postgres", "template0", "template1", "laneway"}
+		want := []string{"postgres", "template0", "template1", "barn"}
 		atOnce(firstCommands, func(n int) { psql(fmt.Sprintf(`CREATE DATABASE "app%d"`, n)) })
 		for n := range firstCommands {
 			want = append(want, fmt.Sprintf("app%d", n))
@@ -71,12 +71,12 @@ func TestAMySQLContainerKeepsWhatItsFirstCommandsMakeWhileItsServerStarts(t *tes
 		f := containertest.New()
 		name := fmt.Sprintf("my-%d", i)
 		if _, err := f.Start(ctx, container.Spec{Name: name, Image: "docker.io/library/mysql:8.4", Port: 3306,
-			Env: []string{"MYSQL_USER=laneway", "MYSQL_PASSWORD=secret"}}); err != nil {
+			Env: []string{"MYSQL_USER=barn", "MYSQL_PASSWORD=secret"}}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { f.Stop(ctx, name) })
 		mysql := func(sql string) string {
-			out, err := f.Exec(ctx, name, []string{"env", "MYSQL_PWD=secret", "mysql", "--user=laneway", "--execute=" + sql})
+			out, err := f.Exec(ctx, name, []string{"env", "MYSQL_PWD=secret", "mysql", "--user=barn", "--execute=" + sql})
 			if err != nil || out.ExitCode != 0 {
 				t.Errorf("container %d: mysql --execute=%q: %v, exit %d: %s", i, sql, err, out.ExitCode, out.Stderr)
 			}
@@ -106,12 +106,12 @@ func TestAMariaDBContainerKeepsWhatItsFirstCommandsMakeWhileItsServerStarts(t *t
 		f := containertest.New()
 		name := fmt.Sprintf("maria-%d", i)
 		if _, err := f.Start(ctx, container.Spec{Name: name, Image: "docker.io/library/mariadb:11.8", Port: 3306,
-			Env: []string{"MARIADB_USER=laneway", "MARIADB_PASSWORD=secret"}}); err != nil {
+			Env: []string{"MARIADB_USER=barn", "MARIADB_PASSWORD=secret"}}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { f.Stop(ctx, name) })
 		mariadb := func(sql string) string {
-			out, err := f.Exec(ctx, name, []string{"env", "MYSQL_PWD=secret", "mariadb", "--user=laneway", "--execute=" + sql})
+			out, err := f.Exec(ctx, name, []string{"env", "MYSQL_PWD=secret", "mariadb", "--user=barn", "--execute=" + sql})
 			if err != nil || out.ExitCode != 0 {
 				t.Errorf("container %d: mariadb --execute=%q: %v, exit %d: %s", i, sql, err, out.ExitCode, out.Stderr)
 			}
@@ -139,7 +139,7 @@ func mariadbClone(shell, dumpFlags string) []string {
 	script := `set -o pipefail
 user=$1 from=$2 to=$3
 mariadb-dump --user="$user" --single-transaction` + dumpFlags + ` "$from" | mariadb --user="$user" --database="$to"`
-	return []string{"env", "MYSQL_PWD=secret", shell, "-c", script, shell, "laneway", "app", "copy"}
+	return []string{"env", "MYSQL_PWD=secret", shell, "-c", script, shell, "barn", "app", "copy"}
 }
 
 func TestAMariaDBContainerCopiesADatabaseOnlyWithAScriptItsImageCanRun(t *testing.T) {
@@ -147,11 +147,11 @@ func TestAMariaDBContainerCopiesADatabaseOnlyWithAScriptItsImageCanRun(t *testin
 	ctx := context.Background()
 	f := containertest.New()
 	if _, err := f.Start(ctx, container.Spec{Name: "maria", Image: "docker.io/library/mariadb:11.8", Port: 3306,
-		Env: []string{"MARIADB_USER=laneway", "MARIADB_PASSWORD=secret"}}); err != nil {
+		Env: []string{"MARIADB_USER=barn", "MARIADB_PASSWORD=secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Stop(ctx, "maria") })
-	if out, err := f.Exec(ctx, "maria", []string{"env", "MYSQL_PWD=secret", "mariadb", "--user=laneway", "--execute=CREATE DATABASE `app`"}); err != nil || out.ExitCode != 0 {
+	if out, err := f.Exec(ctx, "maria", []string{"env", "MYSQL_PWD=secret", "mariadb", "--user=barn", "--execute=CREATE DATABASE `app`"}); err != nil || out.ExitCode != 0 {
 		t.Fatalf("creating app: %v, exit %d: %s", err, out.ExitCode, out.Stderr)
 	}
 
@@ -169,7 +169,7 @@ func TestAMariaDBContainerCopiesADatabaseOnlyWithAScriptItsImageCanRun(t *testin
 	if out, err := f.Exec(ctx, "maria", mariadbClone("bash", "")); err != nil || out.ExitCode != 0 {
 		t.Fatalf("a clone script in bash: %v, exit %d: %s", err, out.ExitCode, out.Stderr)
 	}
-	out, _ := f.Exec(ctx, "maria", []string{"env", "MYSQL_PWD=secret", "mariadb", "--user=laneway", "--execute=SHOW DATABASES"})
+	out, _ := f.Exec(ctx, "maria", []string{"env", "MYSQL_PWD=secret", "mariadb", "--user=barn", "--execute=SHOW DATABASES"})
 	if !slices.Contains(strings.Fields(string(out.Stdout)), "copy") {
 		t.Fatalf("SHOW DATABASES gives %q after the copy, want copy among them", out.Stdout)
 	}

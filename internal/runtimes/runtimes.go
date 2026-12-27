@@ -4,7 +4,7 @@
 // installs a Runtime.
 package runtimes
 
-// The Runtimes Laneway knows about.
+// The Runtimes Barn knows about.
 const (
 	PHP  = "php"
 	Node = "node"

@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/envpatch"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/envpatch"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // link registers the repository containing req.Dir as a Project.
@@ -24,7 +24,7 @@ func (d *Daemon) link(ctx context.Context, req api.LinkRequest) (api.LinkRespons
 		return api.LinkResponse{}, &api.Error{
 			Code: api.CodeNotGitRepo,
 			Message: fmt.Sprintf("%s is not inside a git repository; "+
-				"run `lane link` from a git repository (or `git init` one first)", req.Dir),
+				"run `barn link` from a git repository (or `git init` one first)", req.Dir),
 		}
 	}
 	if err != nil {

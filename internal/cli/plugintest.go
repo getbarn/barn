@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/textdiff"
+	"github.com/getbarn/barn/internal/textdiff"
 )
 
-// runPluginTest runs `lane plugin test [dir] [--update]`: the Plugin in dir
+// runPluginTest runs `barn plugin test [dir] [--update]`: the Plugin in dir
 // (the working directory by default) against its test cases, comparing what
 // it returns with their golden files, or with --update rewriting them. It
 // needs no daemon.
@@ -68,7 +68,7 @@ func runPluginTest(_ context.Context, env Env, args []string) error {
 		}
 	}
 	if failed > 0 {
-		hint := "; if what the Plugin returns now is right, run `lane plugin test --update` to rewrite the golden files"
+		hint := "; if what the Plugin returns now is right, run `barn plugin test --update` to rewrite the golden files"
 		return fmt.Errorf("%d of %d test cases failed%s", failed, len(cases), hint)
 	}
 	return nil

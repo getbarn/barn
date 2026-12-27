@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitrepo"
 )
 
 // handleDiff shows one changed file's diff, or one commit's patch, in a

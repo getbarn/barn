@@ -18,8 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/testkit/mysqlwire"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/testkit/mysqlwire"
 )
 
 // MySQL is a Server speaking a little of MySQL's protocol, as the mysql image
@@ -82,8 +82,8 @@ type myImage struct {
 }
 
 var (
-	mysqlImage   = myImage{name: "mysql", version: "8.4.0-laneway-fake", envPrefix: "MYSQL_", client: "mysql", dump: "mysqldump", admin: "mysqladmin", gtid: true}
-	mariadbImage = myImage{name: "mariadb", version: "11.8.0-MariaDB-laneway-fake", envPrefix: "MARIADB_", client: "mariadb", dump: "mariadb-dump", admin: "mariadb-admin", dash: true}
+	mysqlImage   = myImage{name: "mysql", version: "8.4.0-barn-fake", envPrefix: "MYSQL_", client: "mysql", dump: "mysqldump", admin: "mysqladmin", gtid: true}
+	mariadbImage = myImage{name: "mariadb", version: "11.8.0-MariaDB-barn-fake", envPrefix: "MARIADB_", client: "mariadb", dump: "mariadb-dump", admin: "mariadb-admin", dash: true}
 )
 
 const myDatabasesKey = "mysql:databases"

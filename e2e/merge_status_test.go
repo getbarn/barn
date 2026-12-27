@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // mergeProject Links a new repository named name and adds a linked Worktree
@@ -24,10 +24,10 @@ func mergeProject(t *testing.T, d *testkit.Daemon, name, worktree string) (*gitf
 	return repo, wt
 }
 
-// unreachableRemote makes origin a remote Laneway couldn't reach if it tried,
+// unreachableRemote makes origin a remote Barn couldn't reach if it tried,
 // whose Default Branch, as last fetched, is branch at the commit at.
 func unreachableRemote(repo *gitfixture.Repo, branch, at string) {
-	repo.Git("remote", "add", "origin", "https://laneway.invalid/unreachable.git")
+	repo.Git("remote", "add", "origin", "https://barn.invalid/unreachable.git")
 	repo.Git("update-ref", "refs/remotes/origin/"+branch, at)
 	repo.Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+branch)
 }

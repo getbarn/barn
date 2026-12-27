@@ -11,7 +11,7 @@ import (
 // wslVMCreatorID is the VMCreatorId Windows' Hyper-V firewall knows WSL by.
 const wslVMCreatorID = "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}"
 
-// webPorts are the ports other devices reach Laneway on.
+// webPorts are the ports other devices reach Barn on.
 var webPorts = []int{80, 443}
 
 func (l *Linux) WSLFirewall(ctx context.Context) (WSLFirewall, error) {

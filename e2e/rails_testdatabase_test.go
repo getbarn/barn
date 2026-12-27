@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Test Databases of the Rails Recipe (database.test = auto) through Seam 1,
@@ -32,11 +32,11 @@ func TestARailsAppWhoseTestsUsePostgresGetsATestDatabaseInEnvTest(t *testing.T) 
 		t.Fatalf("the Test Database has tables %v, want none", tables)
 	}
 	// dotenv-rails reads .env.test over .env when the tests run.
-	url := fmt.Sprintf("postgresql://laneway:laneway@%s:5432/rails_tdb_test", d.ServiceHost())
+	url := fmt.Sprintf("postgresql://%s:barn@%s:5432/rails_tdb_test", pinnedPluginUser, d.ServiceHost())
 	if got := envValue(t, filepath.Join(repo.Dir, ".env.test"), "DATABASE_URL"); got != url {
 		t.Errorf("DATABASE_URL=%q in .env.test, want %q", got, url)
 	}
-	if got := envValue(t, filepath.Join(repo.Dir, ".env"), "DATABASE_URL"); got != fmt.Sprintf("postgresql://laneway:laneway@%s:5432/rails_tdb", d.ServiceHost()) {
+	if got := envValue(t, filepath.Join(repo.Dir, ".env"), "DATABASE_URL"); got != fmt.Sprintf("postgresql://%s:barn@%s:5432/rails_tdb", pinnedPluginUser, d.ServiceHost()) {
 		t.Errorf("DATABASE_URL=%q in .env, want the development database", got)
 	}
 }
@@ -55,7 +55,7 @@ func TestANewWorktreeOfARailsAppGetsATestDatabaseOfItsOwn(t *testing.T) {
 	d.MustRunCLI(wt.Dir, "worktree", "ready")
 
 	dialPostgres(t, d, 5432, "rails_tdb_wt__feature_test")
-	url := fmt.Sprintf("postgresql://laneway:laneway@%s:5432/rails_tdb_wt__feature_test", d.ServiceHost())
+	url := fmt.Sprintf("postgresql://%s:barn@%s:5432/rails_tdb_wt__feature_test", pinnedPluginUser, d.ServiceHost())
 	if got := envValue(t, filepath.Join(wt.Dir, ".env.test"), "DATABASE_URL"); got != url {
 		t.Errorf("DATABASE_URL=%q in the Worktree's .env.test, want %q", got, url)
 	}

@@ -13,16 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/client"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/paths"
-	"github.com/lanewayhq/laneway/internal/platform"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/runtimes"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/client"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/paths"
+	"github.com/getbarn/barn/internal/platform"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/runtimes"
 )
 
-// The ports Laneway serves Domains on.
+// The ports Barn serves Domains on.
 const (
 	httpPort  = 80
 	httpsPort = 443
@@ -63,7 +63,7 @@ func runDoctor(ctx context.Context, env Env, args []string) error {
 	}
 	plat := platformOf(env)
 	r := &report{w: env.Stdout}
-	fmt.Fprintf(env.Stdout, "Laneway doctor (%s)\n\n", plat.Name())
+	fmt.Fprintf(env.Stdout, "Barn doctor (%s)\n\n", plat.Name())
 
 	// Each call to the daemon gets its own time, so checks that take long
 	// before it (asking Windows' trust store from WSL2 can take seconds)
@@ -80,7 +80,7 @@ func runDoctor(ctx context.Context, env Env, args []string) error {
 	}
 	if daemonErr != nil {
 		r.check(statusFail, "daemon", daemonErr.Error(),
-			"run `lane install`, or `systemctl --user start laneway` if it is installed")
+			"run `barn install`, or `systemctl --user start barn` if it is installed")
 	} else {
 		detail := fmt.Sprintf("running (pid %d, HTTPS on %s", info.PID, info.ProxyAddr)
 		if info.HTTPAddr != "" {
@@ -94,7 +94,7 @@ func runDoctor(ctx context.Context, env Env, args []string) error {
 	// same user. The daemon reports the addresses of its actual listeners.
 	checkWebPort := func(port int, addr string) {
 		if ap, err := netip.ParseAddrPort(addr); daemonErr == nil && err == nil && int(ap.Port()) == port {
-			r.check(statusOK, fmt.Sprintf("port %d", port), "bound by Laneway", "")
+			r.check(statusOK, fmt.Sprintf("port %d", port), "bound by Barn", "")
 			return
 		}
 		checkPort(ctx, r, plat, port, "", info.PID, false)
@@ -102,7 +102,7 @@ func runDoctor(ctx context.Context, env Env, args []string) error {
 	checkWebPort(httpsPort, info.ProxyAddr)
 	checkWebPort(httpPort, info.HTTPAddr)
 	if daemonErr == nil {
-		// Each Service's port, which Laneway listens on to start it.
+		// Each Service's port, which Barn listens on to start it.
 		c, cancel := daemonCtx()
 		services, err := daemon.Services(c)
 		cancel()
@@ -145,7 +145,7 @@ func runDoctor(ctx context.Context, env Env, args []string) error {
 	if cfgErr != nil {
 		checkRuntimes(ctx, r, env, dir, "")
 		r.check(statusWarn, "database driver", "skipped: can't resolve the Project's config: "+cfgErr.Error(),
-			"run `lane link` to see what to fix")
+			"run `barn link` to see what to fix")
 	} else {
 		checkConfig(r, cfg)
 		checkRuntimes(ctx, r, env, dir, cfg.Database.Engine)
@@ -199,7 +199,7 @@ func resolveProject(env Env, dir string) (recipe.Resolved, error) {
 }
 
 // checkConfig reports the problems in the config resolved as cfg that
-// didn't stop it resolving, as `lane link` warns about them: a Recipe's or
+// didn't stop it resolving, as `barn link` warns about them: a Recipe's or
 // an Integration's warnings about the Project's files, and unknown keys.
 func checkConfig(r *report, cfg recipe.Resolved) {
 	for _, w := range cfg.Warnings {
@@ -224,14 +224,14 @@ func checkProjectPlugins(ctx context.Context, r *report, env Env, dir string) {
 	if err != nil {
 		return
 	}
-	res, err := c.FetchPlugins(ctx, api.FetchPluginsRequest{Dir: dir, Command: "lane doctor"})
+	res, err := c.FetchPlugins(ctx, api.FetchPluginsRequest{Dir: dir, Command: "barn doctor"})
 	var apiErr *api.Error
 	switch {
 	case errors.Is(err, client.ErrDaemonNotRunning), errors.As(err, &apiErr) && apiErr.Code == api.CodeNotGitRepo:
 		return
 	case err != nil:
-		// It says what to do, such as to run `lane doctor` again once
-		// Laneway can reach the Catalog.
+		// It says what to do, such as to run `barn doctor` again once
+		// Barn can reach the Catalog.
 		r.check(statusWarn, "Plugins", err.Error(), "")
 		return
 	}
@@ -258,9 +258,9 @@ func checkService(ctx context.Context, r *report, plat platform.Platform) {
 	case err != nil:
 		r.check(statusFail, "service", err.Error(), "")
 	case !s.Installed:
-		r.check(statusFail, "service", s.Unit+" is not installed", "run `lane install`")
+		r.check(statusFail, "service", s.Unit+" is not installed", "run `barn install`")
 	case !s.Enabled:
-		r.check(statusFail, "service", s.Unit+" is installed but not enabled", "run `lane install`")
+		r.check(statusFail, "service", s.Unit+" is installed but not enabled", "run `barn install`")
 	case !s.Active:
 		r.check(statusFail, "service", s.Unit+" is enabled but not running",
 			"see `journalctl --user -u "+s.Unit+"`, then `systemctl --user restart "+s.Unit+"`")
@@ -269,7 +269,7 @@ func checkService(ctx context.Context, r *report, plat platform.Platform) {
 	}
 }
 
-// checkPort reports who holds port, which Laneway needs for what (such as
+// checkPort reports who holds port, which Barn needs for what (such as
 // "redis:7"; "" for its own HTTP and HTTPS ports). daemonPID is the running
 // daemon's, or 0.
 func checkPort(ctx context.Context, r *report, plat platform.Platform, port int, what string, daemonPID int, serviceReady bool) {
@@ -287,7 +287,7 @@ func checkPort(ctx context.Context, r *report, plat platform.Platform, port int,
 		// A Service reports an error if it failed to bind. Only use this
 		// evidence when ss cannot identify the process holding its port.
 		if daemonPID != 0 && !h.Windows && (h.PID == daemonPID || (h.PID == 0 && serviceReady)) {
-			r.check(statusOK, name, "bound by Laneway", "")
+			r.check(statusOK, name, "bound by Barn", "")
 			return
 		}
 		others = append(others, h.String())
@@ -295,10 +295,10 @@ func checkPort(ctx context.Context, r *report, plat platform.Platform, port int,
 	switch {
 	case len(others) > 0:
 		r.check(statusFail, name, "in use by "+strings.Join(others, ", "),
-			fmt.Sprintf("stop it or move it off port %d; Laneway needs this port", port))
+			fmt.Sprintf("stop it or move it off port %d; Barn needs this port", port))
 	default:
-		r.check(statusFail, name, "free, but Laneway is not listening on it",
-			"start the daemon with `lane install`; if it is running, see `journalctl --user -u laneway.service`")
+		r.check(statusFail, name, "free, but Barn is not listening on it",
+			"start the daemon with `barn install`; if it is running, see `journalctl --user -u barn.service`")
 	}
 }
 
@@ -309,9 +309,9 @@ func checkPortPermission(ctx context.Context, r *report, plat platform.Platform)
 	case err != nil:
 		r.check(statusFail, "port permission", err.Error(), "")
 	case !perm.Allowed:
-		r.check(statusFail, "port permission", "Laneway may not bind ports 80 and 443: "+perm.Detail, "run `lane install`")
+		r.check(statusFail, "port permission", "Barn may not bind ports 80 and 443: "+perm.Detail, "run `barn install`")
 	case !perm.Persisted:
-		r.check(statusWarn, "port permission", perm.Detail, "run `lane install` so it survives a reboot")
+		r.check(statusWarn, "port permission", perm.Detail, "run `barn install` so it survives a reboot")
 	default:
 		r.check(statusOK, "port permission", perm.Detail, "")
 	}
@@ -322,7 +322,7 @@ func checkCA(ctx context.Context, r *report, plat platform.Platform, caFile stri
 	for _, store := range plat.TrustStores() {
 		name := "CA in " + store.Name()
 		if err != nil {
-			r.check(statusFail, name, err.Error(), "start the daemon (`lane install`); it creates the CA")
+			r.check(statusFail, name, err.Error(), "start the daemon (`barn install`); it creates the CA")
 			continue
 		}
 		trusted, terr := store.Trusted(ctx, ca)
@@ -330,18 +330,18 @@ func checkCA(ctx context.Context, r *report, plat platform.Platform, caFile stri
 		case terr != nil:
 			r.check(statusFail, name, "can't tell: "+terr.Error(), "")
 		case !trusted:
-			r.check(statusFail, name, "Laneway's CA is not trusted", "run `lane install`")
+			r.check(statusFail, name, "Barn's CA is not trusted", "run `barn install`")
 		default:
-			r.check(statusOK, name, "Laneway's CA is trusted", "")
+			r.check(statusOK, name, "Barn's CA is trusted", "")
 		}
 	}
 }
 
-// readCA reads Laneway's root CA certificate.
+// readCA reads Barn's root CA certificate.
 func readCA(file string) (*x509.Certificate, error) {
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("Laneway's CA doesn't exist yet (%s)", file)
+		return nil, fmt.Errorf("Barn's CA doesn't exist yet (%s)", file)
 	}
 	if err != nil {
 		return nil, err
@@ -353,7 +353,7 @@ func readCA(file string) (*x509.Certificate, error) {
 	return x509.ParseCertificate(block.Bytes)
 }
 
-// executable is the path of the running lane binary, with symlinks
+// executable is the path of the running barn binary, with symlinks
 // resolved: what the service runs and what a file capability is set on.
 func executable() (string, error) {
 	exe, err := os.Executable()
@@ -365,7 +365,7 @@ func executable() (string, error) {
 
 // checkStaleEnvKeys lists, for every Worktree's env file, the keys outside
 // its Env Patch whose values still name .localhost or the previous Root
-// Domain, which Laneway doesn't change. Never their values: env files hold
+// Domain, which Barn doesn't change. Never their values: env files hold
 // secrets.
 func checkStaleEnvKeys(ctx context.Context, r *report, daemon *client.Client) {
 	const name = "stale env keys"
@@ -388,8 +388,8 @@ func checkStaleEnvKeys(ctx context.Context, r *report, daemon *client.Client) {
 			for _, file := range files {
 				found = true
 				r.check(statusWarn, name, filepath.Join(w.Path, file)+": "+strings.Join(keys[file], ", "),
-					"their values still name .localhost or the previous Root Domain; Laneway only changes the "+
-						"Env Patch's keys, so change these to the Worktree's URLs (`lane info` shows them)")
+					"their values still name .localhost or the previous Root Domain; Barn only changes the "+
+						"Env Patch's keys, so change these to the Worktree's URLs (`barn info` shows them)")
 			}
 		}
 	}

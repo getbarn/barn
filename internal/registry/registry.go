@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/rootdomain"
-	"github.com/lanewayhq/laneway/internal/service"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/rootdomain"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // Project is a Linked git repository.
@@ -55,7 +55,7 @@ type state struct {
 	Services  []Service  `json:"services,omitempty"`
 	Orphans   []Orphan   `json:"orphans,omitempty"`
 	// DeclaredBuckets are, by Project path, the names of the Buckets each
-	// Project's config has declared ([buckets]) while Laneway made its
+	// Project's config has declared ([buckets]) while Barn made its
 	// Buckets.
 	DeclaredBuckets map[string][]string `json:"declaredBuckets,omitempty"`
 	// RootDomain is the Root Domain Env Patches were last applied with;
@@ -82,10 +82,10 @@ func Open(path string) (*Registry, error) {
 	if err := json.Unmarshal(data, &r.state); err != nil {
 		return nil, fmt.Errorf("reading registry %s: %w", path, err)
 	}
-	// Laneway once gave some Services a port above engine.MaxPort, which
+	// Barn once gave some Services a port above engine.MaxPort, which
 	// none can listen on: such a Service has no port, so it gets a fresh
 	// one. This is done on every Open rather than as a migration of
-	// Version: an older Laneway run on the file again could record such a
+	// Version: an older Barn run on the file again could record such a
 	// port again without changing Version back.
 	r.state.Services = slices.DeleteFunc(r.state.Services, func(s Service) bool { return s.Port > engine.MaxPort })
 	return r, nil
@@ -484,7 +484,7 @@ func (r *Registry) RemoveAlias(a Alias) error {
 	return nil
 }
 
-// Service is a Service and the port Laneway listens on for it. Once a
+// Service is a Service and the port Barn listens on for it. Once a
 // Service has a port it keeps it, so connection settings never change
 // (unless it is above engine.MaxPort: see Open).
 type Service struct {

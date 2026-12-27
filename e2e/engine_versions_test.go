@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Engine version mapping through Seam 1 (ADR-0008): an Engine manifest may
@@ -53,11 +53,11 @@ func TestAServiceAtAMappedVersionRunsTheImageTheVersionMapsTo(t *testing.T) {
 	d.MustRunCLI(serviceProject(t, "kv-mapped", `kv = "1"`, "").Dir, "link")
 
 	c := dialRedis(t, d, 7379)
-	if got := c.do("AUTH", "laneway"); got != "+OK" {
+	if got := c.do("AUTH", "barn"); got != "+OK" {
 		t.Fatalf("AUTH = %q, want +OK", got)
 	}
 
-	if got := d.Engine.Image("laneway-kv-1"); got != kvDigest {
+	if got := d.Engine.Image("barn-kv-1"); got != kvDigest {
 		t.Fatalf("the kv:1 container runs %q, want %q", got, kvDigest)
 	}
 }
@@ -80,7 +80,7 @@ func TestUpdatingAHandAddedPluginMovesAServiceToTheImageItsVersionNowMapsTo(t *t
 	d := mappedKVDaemon(t, plugin)
 	d.MustRunCLI(serviceProject(t, "kv-hand-updated", `kv = "1"`, "").Dir, "link")
 	c := dialRedis(t, d, 7379)
-	c.do("AUTH", "laneway")
+	c.do("AUTH", "barn")
 	c.do("SET", "greeting", "hello")
 	c.conn.Close()
 	mappedKVAt(t, plugin, "0.3.0", kvImage+":1.0.5")
@@ -88,11 +88,11 @@ func TestUpdatingAHandAddedPluginMovesAServiceToTheImageItsVersionNowMapsTo(t *t
 	assertContains(t, d.MustRunCLI(d.Home, "plugin", "update", "kv", "--yes").Stdout, "Updated Plugin kv 0.2.0 → 0.3.0")
 
 	c = dialRedis(t, d, 7379)
-	c.do("AUTH", "laneway")
+	c.do("AUTH", "barn")
 	if got := c.do("GET", "greeting"); got != "hello" {
 		t.Fatalf("GET after the update = %q, want the hello written before it", got)
 	}
-	if got := d.Engine.Image("laneway-kv-1"); got != kvImage+":1.0.5" {
+	if got := d.Engine.Image("barn-kv-1"); got != kvImage+":1.0.5" {
 		t.Fatalf("after the update the kv:1 container runs %q, want %s:1.0.5", got, kvImage)
 	}
 }
@@ -110,12 +110,12 @@ func TestAPluginUpdateMappingAVersionToANewImageRecreatesItsServiceWithItsData(t
 			d := catalogDaemon(t, cat)
 			d.MustRunCLI(serviceProject(t, "kv-upgraded", `kv = "1"`, "").Dir, "link", "--yes")
 			c := dialRedis(t, d, 7379)
-			c.do("AUTH", "laneway")
+			c.do("AUTH", "barn")
 			if got := c.do("SET", "greeting", "hello"); got != "+OK" {
 				t.Fatalf("SET = %q, want +OK", got)
 			}
 			c.conn.Close()
-			if got := d.Engine.Image("laneway-kv-1"); got != kvImage+":1.0.4" {
+			if got := d.Engine.Image("barn-kv-1"); got != kvImage+":1.0.4" {
 				t.Fatalf("before the update the kv:1 container runs %q, want %s:1.0.4", got, kvImage)
 			}
 			if !running {
@@ -126,11 +126,11 @@ func TestAPluginUpdateMappingAVersionToANewImageRecreatesItsServiceWithItsData(t
 			assertContains(t, d.MustRunCLI(d.Home, "plugin", "update", "--yes").Stdout, "Updated Plugin kv 1.0.0 → 1.1.0")
 
 			c = dialRedis(t, d, 7379)
-			c.do("AUTH", "laneway")
+			c.do("AUTH", "barn")
 			if got := c.do("GET", "greeting"); got != "hello" {
 				t.Fatalf("GET after the update = %q, want the hello written before it", got)
 			}
-			if got := d.Engine.Image("laneway-kv-1"); got != kvImage+":1.0.5" {
+			if got := d.Engine.Image("barn-kv-1"); got != kvImage+":1.0.5" {
 				t.Fatalf("after the update the kv:1 container runs %q, want %s:1.0.5", got, kvImage)
 			}
 		})

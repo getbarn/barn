@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // listeningDaemon starts a daemon that listens on extraAddr beside
@@ -47,10 +47,10 @@ func TestSettingTheRootDomainWithWorkingDNSSwitchesEveryNameLive(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Root Domain is now rdc-set.example.test (was localhost)",
-		"https://laneway.rdc-set.example.test/",
+		"https://barn.rdc-set.example.test/",
 		"Applied the Env Patch of 1 Worktree again",
 		"Restarted rdc-set.rdc-set.example.test: web",
-		"http://laneway.rdc-set.example.test/ca",
+		"http://barn.rdc-set.example.test/ca",
 	} {
 		assertContains(t, out, want)
 	}
@@ -69,7 +69,7 @@ func TestSettingTheRootDomainWithoutWorkingDNSChangesNothingAndNamesTheRecord(t 
 		"elsewhere": func() { d.Platform.SetHost("*.rdc-nodns.example.test", "203.0.113.9") },
 		"only the Dashboard's name": func() {
 			d.Platform.SetHost("*.rdc-nodns.example.test")
-			d.Platform.SetHost("laneway.rdc-nodns.example.test", extraAddr)
+			d.Platform.SetHost("barn.rdc-nodns.example.test", extraAddr)
 		},
 	} {
 		setup()
@@ -109,9 +109,9 @@ func TestSettingAnInvalidRootDomainIsRefused(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	writeGlobalConfig(t, d, "# mine\nidle_timeout = \"1h\"\n")
 
-	for _, root := range []string{"https://lw.example.test", "lw.example.test:8443", "lw.example.test/x",
-		"lw.example.test.", "100.101.102.103", "LW.example.test", "lw..example.test", "-lw.example.test",
-		"lw.localhost", tooLongRoot} {
+	for _, root := range []string{"https://barn.example.test", "barn.example.test:8443", "barn.example.test/x",
+		"barn.example.test.", "100.101.102.103", "BARN.example.test", "barn..example.test", "-barn.example.test",
+		"barn.localhost", tooLongRoot} {
 		res := d.RunCLI(d.Home, "root-domain", "set", "--skip-dns-check", "--", root)
 
 		if res.ExitCode == 0 {
@@ -162,8 +162,8 @@ func TestSettingTheRootDomainKeepsTheConfigsOtherKeysAndComments(t *testing.T) {
 	for i, tt := range []struct{ name, before, after string }{
 		{"no file", "", "root_domain = \"%s\"\n"},
 		{"keys, comments and a table",
-			"# Laneway, for me\nidle_timeout = \"1h\" # long\nlisten = [\n  \"127.0.0.2\", # [not a table]\n]\n\n# Plugins' settings\n[extra]\nkey = \"[x]\"\n",
-			"# Laneway, for me\nidle_timeout = \"1h\" # long\nlisten = [\n  \"127.0.0.2\", # [not a table]\n]\nroot_domain = \"%s\"\n\n# Plugins' settings\n[extra]\nkey = \"[x]\"\n"},
+			"# Barn, for me\nidle_timeout = \"1h\" # long\nlisten = [\n  \"127.0.0.2\", # [not a table]\n]\n\n# Plugins' settings\n[extra]\nkey = \"[x]\"\n",
+			"# Barn, for me\nidle_timeout = \"1h\" # long\nlisten = [\n  \"127.0.0.2\", # [not a table]\n]\nroot_domain = \"%s\"\n\n# Plugins' settings\n[extra]\nkey = \"[x]\"\n"},
 		{"an earlier root_domain",
 			"idle_timeout = \"1h\"\nroot_domain = \"old.example.test\" # mine\nplugins = []\n",
 			"idle_timeout = \"1h\"\nroot_domain = \"%s\" # mine\nplugins = []\n"},
@@ -200,7 +200,7 @@ func TestRootDomainWithNoArgumentsReportsTheCurrentState(t *testing.T) {
 
 	for _, want := range []string{
 		"Root Domain:  localhost\n",
-		"Dashboard:    https://laneway.localhost/\n",
+		"Dashboard:    https://barn.localhost/\n",
 		"127.0.0.1 (loopback)\n",
 		extraAddr + " (listening)\n",
 		"tailscale (not listening: Tailscale is stopped.)\n",
@@ -215,14 +215,14 @@ func TestRootDomainWithNoArgumentsReportsTheCurrentState(t *testing.T) {
 	out = d.MustRunCLI(d.Home, "root-domain").Stdout
 
 	assertContains(t, out, "Root Domain:  rdc-show.example.test\n")
-	assertContains(t, out, "CA page:      http://laneway.rdc-show.example.test/ca\n")
-	assertContains(t, out, "DNS:          names under rdc-show.example.test resolve to "+extraAddr+", where Laneway listens\n")
+	assertContains(t, out, "CA page:      http://barn.rdc-show.example.test/ca\n")
+	assertContains(t, out, "DNS:          names under rdc-show.example.test resolve to "+extraAddr+", where Barn listens\n")
 
 	d.Platform.SetHost("*.rdc-show.example.test", "203.0.113.9")
 
 	out = d.MustRunCLI(d.Home, "root-domain").Stdout
 
-	assertContains(t, out, "resolves to 203.0.113.9, where Laneway doesn't listen")
+	assertContains(t, out, "resolves to 203.0.113.9, where Barn doesn't listen")
 	assertContains(t, out, "create the record *.rdc-show.example.test A "+extraAddr+"\n")
 }
 
@@ -267,7 +267,7 @@ func daemonEvents(t *testing.T, d *testkit.Daemon, url string) <-chan api.Daemon
 func TestTheDashboardsLiveUpdatesAnnounceANewRootDomain(t *testing.T) {
 	t.Parallel()
 	d := rootDomainDaemon(t, "rdc-live.example.test")
-	events := daemonEvents(t, d, "https://laneway.rdc-live.example.test/api/v1/events")
+	events := daemonEvents(t, d, "https://barn.rdc-live.example.test/api/v1/events")
 
 	d.MustRunCLI(d.Home, "root-domain", "set", "--skip-dns-check", "rdc-live2.example.test")
 
@@ -279,7 +279,7 @@ func TestTheDashboardsLiveUpdatesAnnounceANewRootDomain(t *testing.T) {
 				t.Fatal("the stream ended before announcing the new Root Domain")
 			}
 			if info.RootDomain == "rdc-live2.example.test" {
-				if info.Dashboard != "https://laneway.rdc-live2.example.test/" || info.CAPage != "http://laneway.rdc-live2.example.test/ca" {
+				if info.Dashboard != "https://barn.rdc-live2.example.test/" || info.CAPage != "http://barn.rdc-live2.example.test/ca" {
 					t.Errorf("the event gives the Dashboard %q and CA page %q, want them under the new Root Domain", info.Dashboard, info.CAPage)
 				}
 				return

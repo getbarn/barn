@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/service"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // Services (package service) are shared by every Project using them. The

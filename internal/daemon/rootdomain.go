@@ -8,19 +8,19 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/rootdomain"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/rootdomain"
 )
 
-// The Root Domain (ADR-0009) is the domain every Laneway name is under. It
+// The Root Domain (ADR-0009) is the domain every Barn name is under. It
 // comes from the personal config's root_domain, read when the daemon
 // starts, and changeRootDomain changes it while the daemon runs. Every name
 // is derived from it when it's needed, never stored, so swapping it moves
 // every Domain, Alias, Process host, the Dashboard and the Service Domains
-// at once. What Laneway gave out under the old one (Env Patches, Bucket
+// at once. What Barn gave out under the old one (Env Patches, Bucket
 // origins) is brought up to date by applyRootDomain.
 
 // rootDomain is the current Root Domain.
@@ -28,7 +28,7 @@ func (d *Daemon) rootDomain() string {
 	return *d.root.Load()
 }
 
-// dashboardDomain is where the Dashboard is served: laneway.<Root Domain>,
+// dashboardDomain is where the Dashboard is served: barn.<Root Domain>,
 // unless Config.DashboardDomain says otherwise.
 func (d *Daemon) dashboardDomain() string {
 	if d.cfg.DashboardDomain != "" {
@@ -37,7 +37,7 @@ func (d *Daemon) dashboardDomain() string {
 	return rootdomain.Dashboard(d.rootDomain())
 }
 
-// serves reports whether Laneway serves anything at name: a Worktree's
+// serves reports whether Barn serves anything at name: a Worktree's
 // Domain or Alias, one of its HTTP Processes' hosts, the Dashboard, or a
 // Service Domain an installed Engine declares.
 func (d *Daemon) serves(name string) bool {
@@ -101,7 +101,7 @@ func (d *Daemon) changeRootDomain(ctx context.Context, root string) (rootDomainC
 }
 
 // setRootDomain is changeRootDomain as POST /v1/root-domain reports it. The
-// change runs to the end even if the client gives up (Ctrl-C on `lane
+// change runs to the end even if the client gives up (Ctrl-C on `barn
 // root-domain set`): stopped part-way, some Worktrees would keep the old
 // Root Domain. Only the daemon stopping cuts it short.
 func (d *Daemon) setRootDomain(root string) (api.RootDomainResponse, error) {
@@ -124,7 +124,7 @@ func (d *Daemon) setRootDomain(root string) (api.RootDomainResponse, error) {
 	return res, nil
 }
 
-// applyRootDomain brings what Laneway gave out under the Root Domain from
+// applyRootDomain brings what Barn gave out under the Root Domain from
 // (Env Patches, running Processes, Bucket origins, the Primary Domains
 // Plugins were told about) up to date with the current one, and records it,
 // unless the Env Patches were already applied with it. If ctx ends first,

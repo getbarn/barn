@@ -1,5 +1,5 @@
 // The Plugins page, at /plugins: every installed Plugin, with its version
-// and where it came from, and the update `lane plugin update` would
+// and where it came from, and the update `barn plugin update` would
 // install, if there is one (GET /v1/plugins: from the Catalog, or for a
 // Plugin added by hand, its source). Updating stays in the terminal, where
 // the developer confirms what a new version may do. The list comes from
@@ -15,18 +15,18 @@ export default {
     const render = (list) => {
       const updates = list.plugins.filter((p) => p.update);
       const header = pageHeader("Plugins", [
-        "Laneway fetches the ones a Project needs from the Catalog when you Link it.",
+        "Barn fetches the ones a Project needs from the Catalog when you Link it.",
         updates.length ? `${updates.length} update${updates.length === 1 ? "" : "s"} available` : "",
       ]);
       if (list.plugins.length === 0) {
         el.replaceChildren(header, h("div", { class: "body" }, h("p", { class: "empty" },
-          "No Plugins are installed. Add one with ", h("code", {}, "lane plugin add"), ".")));
+          "No Plugins are installed. Add one with ", h("code", {}, "barn plugin add"), ".")));
         return;
       }
       el.replaceChildren(header,
         updates.length > 0
           ? h("p", { class: "notice body" }, `Plugin update${updates.length === 1 ? " is" : "s are"} available; run `,
-            h("code", {}, "lane plugin update"), " to see what each may do and install it.")
+            h("code", {}, "barn plugin update"), " to see what each may do and install it.")
           : "",
         h("table", { class: "tbl" },
           h("thead", {}, h("tr", {}, ...["Plugin", "Version", "Source", "Update"].map((c) => h("th", {}, c)))),

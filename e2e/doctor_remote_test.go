@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/platform"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/platform"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Doctor's checks for reaching Worktrees from other devices (ADR-0009).
@@ -112,7 +112,7 @@ func TestDoctorSaysToInstallTailscaleWhenListenNamesItAndItIsntInstalled(t *test
 	out := d.RunCLI(d.Home, "doctor").Stdout
 
 	assertCheck(t, out, "FAIL", "listen tailscale", "no address: Tailscale isn't installed")
-	assertContains(t, out, "fix: install Tailscale (https://tailscale.com/download) and log in; Laneway listens once it has an address\n")
+	assertContains(t, out, "fix: install Tailscale (https://tailscale.com/download) and log in; Barn listens once it has an address\n")
 }
 
 // remoteDaemon starts a daemon whose personal config sets root as the Root
@@ -129,17 +129,17 @@ func remoteDaemon(t *testing.T, root string, listen ...string) *testkit.Daemon {
 	return d
 }
 
-func TestDoctorSaysWhenNamesUnderTheRootDomainResolveToWhereLanewayListens(t *testing.T) {
+func TestDoctorSaysWhenNamesUnderTheRootDomainResolveToWhereBarnListens(t *testing.T) {
 	t.Parallel()
 	d := remoteDaemon(t, "dr-dns-ok.example.test", extraAddr)
 	d.Platform.SetHost("*.dr-dns-ok.example.test", extraAddr)
 
 	out := d.RunCLI(d.Home, "doctor").Stdout
 
-	assertCheck(t, out, "ok", "DNS", "names under dr-dns-ok.example.test resolve to "+extraAddr+", where Laneway listens")
+	assertCheck(t, out, "ok", "DNS", "names under dr-dns-ok.example.test resolve to "+extraAddr+", where Barn listens")
 }
 
-func TestDoctorFailsWhenNamesUnderTheRootDomainDontReachLaneway(t *testing.T) {
+func TestDoctorFailsWhenNamesUnderTheRootDomainDontReachBarn(t *testing.T) {
 	t.Parallel()
 	d := remoteDaemon(t, "dr-dns-fail.example.test", extraAddr)
 
@@ -148,7 +148,7 @@ func TestDoctorFailsWhenNamesUnderTheRootDomainDontReachLaneway(t *testing.T) {
 		"elsewhere": func() { d.Platform.SetHost("*.dr-dns-fail.example.test", "203.0.113.9") },
 		"only the Dashboard's name": func() {
 			d.Platform.SetHost("*.dr-dns-fail.example.test")
-			d.Platform.SetHost("laneway.dr-dns-fail.example.test", extraAddr)
+			d.Platform.SetHost("barn.dr-dns-fail.example.test", extraAddr)
 		},
 	} {
 		setup()
@@ -158,16 +158,16 @@ func TestDoctorFailsWhenNamesUnderTheRootDomainDontReachLaneway(t *testing.T) {
 		if res.ExitCode == 0 {
 			t.Fatalf("%s: doctor exited 0:\n%s", what, res.Stdout)
 		}
-		assertCheck(t, res.Stdout, "FAIL", "DNS", "lane-check-")
+		assertCheck(t, res.Stdout, "FAIL", "DNS", "barn-check-")
 		assertContains(t, res.Stdout, "fix: create the record *.dr-dns-fail.example.test A "+extraAddr)
 	}
 }
 
-func TestDoctorWarnsWhenNamesUnderTheRootDomainResolveWhereOtherDevicesCantReachLaneway(t *testing.T) {
+func TestDoctorWarnsWhenNamesUnderTheRootDomainResolveWhereOtherDevicesCantReachBarn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ root, record, want string }{
-		{"dr-dns-loopback.example.test", "127.0.0.1", "resolve to 127.0.0.1, which is loopback: only this machine reaches Laneway there"},
-		{"dr-dns-down.example.test", "192.0.2.1", "resolve to 192.0.2.1, where Laneway isn't listening yet"},
+		{"dr-dns-loopback.example.test", "127.0.0.1", "resolve to 127.0.0.1, which is loopback: only this machine reaches Barn there"},
+		{"dr-dns-down.example.test", "192.0.2.1", "resolve to 192.0.2.1, where Barn isn't listening yet"},
 	} {
 		// 192.0.2.1 is reserved for documentation, so it can't be listened on.
 		d := remoteDaemon(t, tc.root, extraAddr, "192.0.2.1")
@@ -189,7 +189,7 @@ func TestDoctorOnWSL2QuotesTheWindowsFirewallRuleWhenWindowsCantBeAsked(t *testi
 	out := d.RunCLI(d.Home, "doctor").Stdout
 
 	assertCheck(t, out, "warn", "Windows firewall", "couldn't ask Windows whether its Hyper-V firewall lets other devices reach ports 80 and 443")
-	assertContains(t, out, `New-NetFirewallHyperVRule -Name Laneway -DisplayName "Laneway (HTTP and HTTPS)" -Direction Inbound `+
+	assertContains(t, out, `New-NetFirewallHyperVRule -Name Barn -DisplayName "Barn (HTTP and HTTPS)" -Direction Inbound `+
 		`-VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 80,443`)
 }
 
@@ -204,7 +204,7 @@ func TestDoctorOnWSL2SaysWhenWindowsFirewallBlocksOtherDevices(t *testing.T) {
 	out := d.RunCLI(d.Home, "doctor").Stdout
 
 	assertCheck(t, out, "warn", "Windows firewall", "blocks other devices from WSL's port 80 and 443 by default, and no rule allows them, so they can't connect")
-	assertContains(t, out, "New-NetFirewallHyperVRule -Name Laneway")
+	assertContains(t, out, "New-NetFirewallHyperVRule -Name Barn")
 }
 
 func TestDoctorOnWSL2SaysWhenWindowsFirewallLetsOtherDevicesIn(t *testing.T) {
@@ -234,7 +234,7 @@ func TestDoctorOnLinuxListeningBeyondLoopbackHasNoWindowsFirewallHint(t *testing
 	assertNoCheck(t, out, "Windows firewall")
 }
 
-func TestDoctorSaysEverythingIsReachableFromTheAddressesLanewayListensOn(t *testing.T) {
+func TestDoctorSaysEverythingIsReachableFromTheAddressesBarnListensOn(t *testing.T) {
 	t.Parallel()
 	d := remoteDaemon(t, "dr-reach.example.test", extraAddr, "192.0.2.1")
 	d.Platform.SetHost("*.dr-reach.example.test", extraAddr)
@@ -243,7 +243,7 @@ func TestDoctorSaysEverythingIsReachableFromTheAddressesLanewayListensOn(t *test
 
 	assertCheck(t, out, "ok", "reachable from", extraAddr+": every Worktree, the Dashboard and the Service Domains")
 	if line := checkLine(out, "reachable from"); strings.Contains(line, "192.0.2.1") {
-		t.Fatalf("the statement names an address Laneway doesn't listen on:\n%s", line)
+		t.Fatalf("the statement names an address Barn doesn't listen on:\n%s", line)
 	}
 	assertNoCheck(t, out, "remote access")
 }
@@ -259,8 +259,8 @@ func TestDoctorWarnsAboutAHalfDoneSetupForOtherDevices(t *testing.T) {
 
 		out := d.RunCLI(d.Home, "doctor").Stdout
 
-		assertCheck(t, out, "warn", "remote access", "Laneway listens on "+extraAddr+", but the Root Domain is localhost")
-		assertContains(t, out, "fix: set a Root Domain with `lane root-domain set <domain>`")
+		assertCheck(t, out, "warn", "remote access", "Barn listens on "+extraAddr+", but the Root Domain is localhost")
+		assertContains(t, out, "fix: set a Root Domain with `barn root-domain set <domain>`")
 		// Other devices still reach every name, so it still says so.
 		assertCheck(t, out, "ok", "reachable from", extraAddr)
 	})
@@ -272,7 +272,7 @@ func TestDoctorWarnsAboutAHalfDoneSetupForOtherDevices(t *testing.T) {
 
 		out := d.RunCLI(d.Home, "doctor").Stdout
 
-		assertCheck(t, out, "warn", "remote access", "the Root Domain is dr-half.example.test, but Laneway listens only on loopback")
+		assertCheck(t, out, "warn", "remote access", "the Root Domain is dr-half.example.test, but Barn listens only on loopback")
 		assertContains(t, out, `listen = ["tailscale"]`)
 		assertNoCheck(t, out, "reachable from")
 	})

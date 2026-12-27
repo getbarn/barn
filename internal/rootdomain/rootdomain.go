@@ -1,5 +1,5 @@
 // Package rootdomain is the Root Domain (ADR-0009): the domain every name
-// Laneway serves is under, and the names it gives directly under it.
+// Barn serves is under, and the names it gives directly under it.
 package rootdomain
 
 import (
@@ -13,9 +13,9 @@ import (
 // Default is the Root Domain unless the developer sets their own.
 const Default = "localhost"
 
-// Dashboard is the Dashboard's Domain under root: laneway.<root>.
+// Dashboard is the Dashboard's Domain under root: barn.<root>.
 func Dashboard(root string) string {
-	return "laneway." + root
+	return "barn." + root
 }
 
 // Covers reports whether host, lowercase and without a port or trailing
@@ -32,7 +32,7 @@ func IsDefault(root string) bool {
 
 // Move is name, a name under from or from itself, with the same labels
 // under to instead: Move("vite.shop.localhost", "localhost",
-// "lw.example.com") is "vite.shop.lw.example.com".
+// "barn.example.com") is "vite.shop.barn.example.com".
 func Move(name, from, to string) string {
 	return strings.TrimSuffix(name, from) + to
 }
@@ -53,11 +53,11 @@ func Check(root string) error {
 	case root == "":
 		return errors.New("is empty")
 	case strings.Contains(root, "://"):
-		return fmt.Errorf("%q has a scheme: give the domain alone, such as lw.example.com", root)
+		return fmt.Errorf("%q has a scheme: give the domain alone, such as barn.example.com", root)
 	case strings.ContainsAny(root, "/?#"):
-		return fmt.Errorf("%q has a path: give the domain alone, such as lw.example.com", root)
+		return fmt.Errorf("%q has a path: give the domain alone, such as barn.example.com", root)
 	case strings.Contains(root, ":"):
-		return fmt.Errorf("%q has a port: Laneway serves it on 443 and 80", root)
+		return fmt.Errorf("%q has a port: Barn serves it on 443 and 80", root)
 	case net.ParseIP(root) != nil:
 		return fmt.Errorf("%q is an IP address, not a domain: name a domain whose wildcard record points at it", root)
 	case strings.HasSuffix(root, "."):
@@ -84,7 +84,7 @@ func Check(root string) error {
 var validLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // NamesStale reports whether value (such as an env file's value) names a
-// host under a Root Domain Laneway no longer serves: one under localhost
+// host under a Root Domain Barn no longer serves: one under localhost
 // when current isn't localhost, or under previous (unless it is "" or
 // current). Only names under them count, not localhost or previous
 // themselves, so http://localhost:8000 doesn't. When current is under

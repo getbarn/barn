@@ -1,5 +1,5 @@
 // Package textdiff shows how one text differs from another, line by line,
-// as a unified diff: what `lane plugin test` prints when a Plugin returns
+// as a unified diff: what `barn plugin test` prints when a Plugin returns
 // something other than its golden file holds.
 package textdiff
 

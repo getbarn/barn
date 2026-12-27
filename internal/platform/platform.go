@@ -1,7 +1,7 @@
-// Package platform is the thin layer between Laneway and the operating system:
+// Package platform is the thin layer between Barn and the operating system:
 // installing the daemon as a service, the permission to bind ports 80 and 443,
-// trusting Laneway's local CA, opening a browser, and the machine facts
-// `lane doctor` reports. Only Linux and WSL2 are implemented (see Detect).
+// trusting Barn's local CA, opening a browser, and the machine facts
+// `barn doctor` reports. Only Linux and WSL2 are implemented (see Detect).
 //
 // Everything that needs sudo, a trust store, systemd or a browser goes through
 // Platform, so tests swap it for platformtest.Fake and never touch the machine.
@@ -14,8 +14,8 @@ import (
 	"net/netip"
 )
 
-// Platform is the OS-specific behaviour Laneway needs. Methods that change the
-// machine return a short description of what they did, for `lane install`
+// Platform is the OS-specific behaviour Barn needs. Methods that change the
+// machine return a short description of what they did, for `barn install`
 // to show.
 type Platform interface {
 	// Name is the platform shown to the user: "Linux" or "WSL2".
@@ -34,7 +34,7 @@ type Platform interface {
 	// as root, persistently. It may ask for the user's sudo password.
 	AllowPrivilegedPorts(ctx context.Context, exe string) (string, error)
 
-	// TrustStores are the certificate stores Laneway's CA must be trusted in
+	// TrustStores are the certificate stores Barn's CA must be trusted in
 	// for the user's browsers to accept its certificates.
 	TrustStores() []TrustStore
 
@@ -92,16 +92,16 @@ type WSLFirewall struct {
 	Detail string
 }
 
-// ServiceStatus is the state of Laneway's user service.
+// ServiceStatus is the state of Barn's user service.
 type ServiceStatus struct {
-	// Unit is the service's name, such as "laneway.service".
+	// Unit is the service's name, such as "barn.service".
 	Unit      string
 	Installed bool
 	Enabled   bool
 	Active    bool
 }
 
-// PortPermission says whether Laneway may bind ports 80 and 443 and how.
+// PortPermission says whether Barn may bind ports 80 and 443 and how.
 type PortPermission struct {
 	Allowed bool
 	// Persisted is true if the permission survives a reboot (and, for a
@@ -125,7 +125,7 @@ type Holder struct {
 func (h Holder) String() string {
 	program := h.Program
 	if program == "" {
-		program = "a process Laneway can't see (another user's)"
+		program = "a process Barn can't see (another user's)"
 	}
 	if h.Windows {
 		program = "Windows program " + program

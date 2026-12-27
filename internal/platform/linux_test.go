@@ -108,20 +108,20 @@ func TestAllowPrivilegedPortsGrantsOnlyTheExecutable(t *testing.T) {
 	granted := false
 	m.run.respond = func(c Cmd) (string, error) {
 		switch cmdline(c) {
-		case "sudo setcap cap_net_bind_service=ep /home/me/bin/lane":
+		case "sudo setcap cap_net_bind_service=ep /home/me/bin/barn":
 			granted = true
 			return "", nil
-		case "getcap /home/me/bin/lane":
+		case "getcap /home/me/bin/barn":
 			if !granted {
 				return "", nil
 			}
-			return "/home/me/bin/lane cap_net_bind_service=ep\n", nil
+			return "/home/me/bin/barn cap_net_bind_service=ep\n", nil
 		default:
 			t.Errorf("unexpected system change: %s", cmdline(c))
 			return "", errors.New("unexpected command")
 		}
 	}
-	if _, err := m.linux().AllowPrivilegedPorts(t.Context(), "/home/me/bin/lane"); err != nil {
+	if _, err := m.linux().AllowPrivilegedPorts(t.Context(), "/home/me/bin/barn"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -135,11 +135,11 @@ func TestPortPermission(t *testing.T) {
 		getcap           string
 		allowed, persist bool
 	}{
-		{name: "sysctl in Laneway's file", start: "80", ownFile: true, allowed: true, persist: true},
+		{name: "sysctl in Barn's file", start: "80", ownFile: true, allowed: true, persist: true},
 		{name: "sysctl set by someone else", start: "80", allowed: true, persist: false},
-		{name: "setcap", start: "1024", getcap: "/usr/bin/lane cap_net_bind_service=ep\n", allowed: true, persist: true},
-		{name: "setcap with low live threshold", start: "80", getcap: "/usr/bin/lane cap_net_bind_service=ep\n", allowed: true, persist: true},
-		{name: "ineffective grant", start: "1024", getcap: "/usr/bin/lane cap_net_bind_service=p\n"},
+		{name: "setcap", start: "1024", getcap: "/usr/bin/barn cap_net_bind_service=ep\n", allowed: true, persist: true},
+		{name: "setcap with low live threshold", start: "80", getcap: "/usr/bin/barn cap_net_bind_service=ep\n", allowed: true, persist: true},
+		{name: "ineffective grant", start: "1024", getcap: "/usr/bin/barn cap_net_bind_service=p\n"},
 		{name: "nothing", start: "1024", allowed: false},
 	}
 	for _, tt := range tests {
@@ -149,13 +149,13 @@ func TestPortPermission(t *testing.T) {
 				m.file(ownFile, "net.ipv4.ip_unprivileged_port_start=80\n")
 			}
 			m.run.respond = func(c Cmd) (string, error) {
-				if cmdline(c) == "getcap /usr/bin/lane" {
+				if cmdline(c) == "getcap /usr/bin/barn" {
 					return tt.getcap, nil
 				}
 				return "", nil
 			}
 
-			got, err := m.linux().PortPermission(t.Context(), "/usr/bin/lane")
+			got, err := m.linux().PortPermission(t.Context(), "/usr/bin/barn")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -170,16 +170,16 @@ func TestInstallServiceWritesAUserUnitAndStartsIt(t *testing.T) {
 	m := newMachine(t).dir("run/systemd/system")
 	l := m.linux()
 
-	if _, err := l.InstallService(t.Context(), "/home/me/bin/lane"); err != nil {
+	if _, err := l.InstallService(t.Context(), "/home/me/bin/barn"); err != nil {
 		t.Fatal(err)
 	}
 
-	unit, err := os.ReadFile(filepath.Join(m.home, ".config/systemd/user/laneway.service"))
+	unit, err := os.ReadFile(filepath.Join(m.home, ".config/systemd/user/barn.service"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ExecStart=/home/me/bin/lane daemon\n",
+		"ExecStart=/home/me/bin/barn daemon\n",
 		// Processes need the user's PATH (mise shims, nvm) to find PHP and Node.
 		"Environment=PATH=/home/me/.local/share/mise/shims:/usr/bin\n",
 		"WantedBy=default.target\n",
@@ -197,8 +197,8 @@ func TestInstallServiceWritesAUserUnitAndStartsIt(t *testing.T) {
 	}
 	want := []string{
 		"systemctl --user daemon-reload",
-		"systemctl --user enable laneway.service",
-		"systemctl --user restart laneway.service",
+		"systemctl --user enable barn.service",
+		"systemctl --user restart barn.service",
 	}
 	if got := m.run.lines(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -208,18 +208,18 @@ func TestInstallServiceWritesAUserUnitAndStartsIt(t *testing.T) {
 func TestInstallServiceAgainLeavesARunningServiceAlone(t *testing.T) {
 	m := newMachine(t).dir("run/systemd/system")
 	l := m.linux()
-	if _, err := l.InstallService(t.Context(), "/home/me/bin/lane"); err != nil {
+	if _, err := l.InstallService(t.Context(), "/home/me/bin/barn"); err != nil {
 		t.Fatal(err)
 	}
 	m.run.cmds = nil
 	m.run.respond = func(c Cmd) (string, error) {
-		if cmdline(c) == "systemctl --user is-active laneway.service" {
+		if cmdline(c) == "systemctl --user is-active barn.service" {
 			return "active\n", nil
 		}
 		return "", nil
 	}
 
-	if _, err := l.InstallService(t.Context(), "/home/me/bin/lane"); err != nil {
+	if _, err := l.InstallService(t.Context(), "/home/me/bin/barn"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -233,7 +233,7 @@ func TestInstallServiceAgainLeavesARunningServiceAlone(t *testing.T) {
 func TestInstallServiceOnWSLWithoutSystemdSaysHowToEnableIt(t *testing.T) {
 	m := newMachine(t)
 
-	_, err := m.wsl().InstallService(t.Context(), "/home/me/bin/lane")
+	_, err := m.wsl().InstallService(t.Context(), "/home/me/bin/barn")
 
 	if err == nil || !strings.Contains(err.Error(), "/etc/wsl.conf") {
 		t.Fatalf("got %v, want an error pointing at /etc/wsl.conf", err)
@@ -248,9 +248,9 @@ func TestServiceStatus(t *testing.T) {
 	l := m.linux()
 	m.run.respond = func(c Cmd) (string, error) {
 		switch cmdline(c) {
-		case "systemctl --user is-enabled laneway.service":
+		case "systemctl --user is-enabled barn.service":
 			return "enabled\n", nil
-		case "systemctl --user is-active laneway.service":
+		case "systemctl --user is-active barn.service":
 			return "inactive\n", errors.New("exit status 3")
 		}
 		return "", nil
@@ -264,7 +264,7 @@ func TestServiceStatus(t *testing.T) {
 		t.Fatalf("got %+v before the unit exists", before)
 	}
 
-	unit := filepath.Join(m.home, ".config/systemd/user/laneway.service")
+	unit := filepath.Join(m.home, ".config/systemd/user/barn.service")
 	os.MkdirAll(filepath.Dir(unit), 0o755)
 	os.WriteFile(unit, []byte("[Unit]\n"), 0o644)
 	after, err := l.ServiceStatus(t.Context())
@@ -278,7 +278,7 @@ func TestServiceStatus(t *testing.T) {
 
 func TestAllowPrivilegedPortsRejectsUnverifiedGrant(t *testing.T) {
 	m := newMachine(t).file(unprivilegedPortStart, "1024\n")
-	if _, err := m.linux().AllowPrivilegedPorts(t.Context(), "/usr/bin/lane"); err == nil || !strings.Contains(err.Error(), "getcap") {
+	if _, err := m.linux().AllowPrivilegedPorts(t.Context(), "/usr/bin/barn"); err == nil || !strings.Contains(err.Error(), "getcap") {
 		t.Fatalf("want getcap recovery instructions, got %v", err)
 	}
 }
@@ -289,9 +289,9 @@ func TestAllowPrivilegedPortsLeavesCustomCapabilitiesAlone(t *testing.T) {
 		if c.Name != "getcap" {
 			t.Fatalf("unexpected change: %s", cmdline(c))
 		}
-		return "/usr/bin/lane cap_net_raw=ep\n", nil
+		return "/usr/bin/barn cap_net_raw=ep\n", nil
 	}
-	if _, err := m.linux().AllowPrivilegedPorts(t.Context(), "/usr/bin/lane"); err == nil {
+	if _, err := m.linux().AllowPrivilegedPorts(t.Context(), "/usr/bin/barn"); err == nil {
 		t.Fatal("want instructions to review custom capabilities")
 	}
 }

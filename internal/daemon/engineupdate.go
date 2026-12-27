@@ -3,8 +3,8 @@ package daemon
 import (
 	"context"
 
-	"github.com/lanewayhq/laneway/internal/plugin"
-	"github.com/lanewayhq/laneway/internal/service"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // updateServices serves the Services of the Engines of p, just installed

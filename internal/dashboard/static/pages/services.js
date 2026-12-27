@@ -25,7 +25,7 @@ export default {
       if (list.services.length === 0) {
         el.replaceChildren(header, h("div", { class: "body" }, h("p", { class: "empty" },
           "No Services yet. Declare one in the ", h("code", {}, "[services]"), " table of ",
-          h("code", {}, "laneway.toml"), ", such as ", h("code", {}, 'redis = "7"'), ".")));
+          h("code", {}, "barn.toml"), ", such as ", h("code", {}, 'redis = "7"'), ".")));
         return;
       }
       el.replaceChildren(header, h("table", { class: "tbl" },

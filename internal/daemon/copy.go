@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // copyStep copies the paths config's copy lists from the main Worktree into

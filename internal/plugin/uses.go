@@ -3,10 +3,10 @@ package plugin
 import (
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/service"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // Uses says how the Worktree in dir uses p, for people, such as "its Recipe
@@ -78,12 +78,12 @@ func (h *Host) Uses(p Plugin, dir string) []string {
 // does.
 //
 // A Worktree uses a Plugin when its config turns the Plugin on by name
-// (Resolved.Plugins: laneway.toml, laneway.local.toml or the global
+// (Resolved.Plugins: barn.toml, barn.local.toml or the global
 // config's plugins; only personal config can turn on a machine-wide
 // Plugin), the Plugin's Recipe or one of its Integrations detected it, or
 // it uses a Service of the Plugin's Engine (which includes the Service its
 // database is in). (Recipe, Integration and Engine names are unique across
-// Plugins and Laneway.)
+// Plugins and Barn.)
 func (p Plugin) UsedBy(cfg recipe.Resolved) []string {
 	var uses []string
 	if slices.Contains(cfg.Plugins, p.Name) {

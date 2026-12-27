@@ -13,20 +13,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/client"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/paths"
-	"github.com/lanewayhq/laneway/internal/platform"
-	"github.com/lanewayhq/laneway/internal/rootdomain"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/client"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/paths"
+	"github.com/getbarn/barn/internal/platform"
+	"github.com/getbarn/barn/internal/rootdomain"
 )
 
-// `lane root-domain` shows and changes the Root Domain (ADR-0009): the
-// domain every name Laneway serves is under. Changing it writes root_domain
+// `barn root-domain` shows and changes the Root Domain (ADR-0009): the
+// domain every name Barn serves is under. Changing it writes root_domain
 // into the personal config, so the next daemon start keeps it, then asks
 // the daemon to apply it at once.
 
-const rootDomainUsage = "use `lane root-domain` to show it, `lane root-domain set <domain> [--skip-dns-check]` or `lane root-domain reset`"
+const rootDomainUsage = "use `barn root-domain` to show it, `barn root-domain set <domain> [--skip-dns-check]` or `barn root-domain reset`"
 
 func runRootDomain(ctx context.Context, env Env, args []string) error {
 	if len(args) == 0 {
@@ -47,13 +47,13 @@ func runRootDomain(ctx context.Context, env Env, args []string) error {
 
 func runRootDomainSet(ctx context.Context, env Env, args []string) error {
 	fs := newFlags(env, "root-domain set <domain>")
-	skipDNS := fs.Bool("skip-dns-check", false, "switch even if names under the domain don't resolve to an address Laneway listens on yet")
+	skipDNS := fs.Bool("skip-dns-check", false, "switch even if names under the domain don't resolve to an address Barn listens on yet")
 	// The domain may come before or after the flags.
 	if err := fs.Parse(args); err != nil {
 		return parseFlags(fs, args)
 	}
 	if fs.NArg() == 0 {
-		return usageError{"missing the domain, such as `lane root-domain set lw.example.com`"}
+		return usageError{"missing the domain, such as `barn root-domain set barn.example.com`"}
 	}
 	root := fs.Arg(0)
 	if err := parseFlags(fs, fs.Args()[1:]); err != nil {
@@ -113,7 +113,7 @@ func printRootDomainChange(w io.Writer, res api.RootDomainResponse) {
 		fmt.Fprintf(w, "Restarted %s: %s\n", r.Domain, strings.Join(r.Processes, ", "))
 	}
 	if !rootdomain.IsDefault(res.RootDomain) {
-		fmt.Fprintf(w, "Install Laneway's CA on your other devices from %s\n", res.CAPage)
+		fmt.Fprintf(w, "Install Barn's CA on your other devices from %s\n", res.CAPage)
 	}
 }
 
@@ -124,7 +124,7 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// showRootDomain prints the Root Domain, the addresses Laneway listens on
+// showRootDomain prints the Root Domain, the addresses Barn listens on
 // and whether DNS sends names under the Root Domain to them.
 func showRootDomain(ctx context.Context, env Env) error {
 	c, err := apiClient(env)
@@ -154,7 +154,7 @@ func showRootDomain(ctx context.Context, env Env) error {
 	}
 	dns := checkDNS(ctx, platformOf(env), info, info.RootDomain)
 	if dns.ok() {
-		fmt.Fprintf(w, "DNS:          names under %s resolve to %s, where Laneway listens\n", info.RootDomain, dns.resolvedTo())
+		fmt.Fprintf(w, "DNS:          names under %s resolve to %s, where Barn listens\n", info.RootDomain, dns.resolvedTo())
 		return nil
 	}
 	fmt.Fprintf(w, "DNS:          not working:\n")
@@ -165,7 +165,7 @@ func showRootDomain(ctx context.Context, env Env) error {
 	return nil
 }
 
-// listenLine is how `lane root-domain` shows one extra listen address.
+// listenLine is how `barn root-domain` shows one extra listen address.
 func listenLine(l api.ListenAddress) string {
 	name := l.Name
 	if l.IP != "" && l.IP != l.Name {
@@ -193,10 +193,10 @@ func loopback(info api.DaemonInfo) string {
 }
 
 // dnsCheck is whether names under a Root Domain resolve to an address
-// Laneway listens on, or would from listen.
+// Barn listens on, or would from listen.
 type dnsCheck struct {
 	root    string
-	targets []netip.Addr // loopback, then extra: what Laneway listens on
+	targets []netip.Addr // loopback, then extra: what Barn listens on
 	extra   []netip.Addr // each extra listen address with an IP
 	names   []dnsName
 }
@@ -210,7 +210,7 @@ type dnsName struct {
 }
 
 // checkDNS looks up a random name under root, as a wildcard record answers
-// it, and the Dashboard's name, laneway.<root>.
+// it, and the Dashboard's name, barn.<root>.
 func checkDNS(ctx context.Context, plat platform.Platform, info api.DaemonInfo, root string) dnsCheck {
 	dns := dnsCheck{root: root}
 	if ip, err := netip.ParseAddr(loopback(info)); err == nil {
@@ -228,7 +228,7 @@ func checkDNS(ctx context.Context, plat platform.Platform, info api.DaemonInfo, 
 		case err != nil:
 			n.problem = fmt.Sprintf("%s doesn't resolve (%v)", name, err)
 		case !slices.ContainsFunc(ips, func(ip netip.Addr) bool { return slices.Contains(dns.targets, ip) }):
-			n.problem = fmt.Sprintf("%s resolves to %s, where Laneway doesn't listen", name, joinAddrs(ips))
+			n.problem = fmt.Sprintf("%s resolves to %s, where Barn doesn't listen", name, joinAddrs(ips))
 		default:
 			n.ok = true
 		}
@@ -242,7 +242,7 @@ func checkDNS(ctx context.Context, plat platform.Platform, info api.DaemonInfo, 
 func randomLabel() string {
 	b := make([]byte, 6)
 	rand.Read(b)
-	return "lane-check-" + hex.EncodeToString(b)
+	return "barn-check-" + hex.EncodeToString(b)
 }
 
 func (c dnsCheck) ok() bool { return len(c.failed()) == 0 }
@@ -257,7 +257,7 @@ func (c dnsCheck) failed() []dnsName {
 	return out
 }
 
-// resolvedTo are the addresses Laneway listens on that the names resolve
+// resolvedTo are the addresses Barn listens on that the names resolve
 // to.
 func (c dnsCheck) resolvedTo() string {
 	var ips []netip.Addr
@@ -272,7 +272,7 @@ func (c dnsCheck) resolvedTo() string {
 }
 
 // record is the DNS record that sends every name under the Root Domain to
-// Laneway: a wildcard for the first address other devices reach it on.
+// Barn: a wildcard for the first address other devices reach it on.
 func (c dnsCheck) record() string {
 	for _, ip := range c.extra {
 		kind := "A"
@@ -284,10 +284,10 @@ func (c dnsCheck) record() string {
 	return fmt.Sprintf("*.%s A <the address your other devices reach this machine on>, and add that address to listen in your personal config", c.root)
 }
 
-// failure is the error `lane root-domain set` fails with.
+// failure is the error `barn root-domain set` fails with.
 func (c dnsCheck) failure() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "DNS doesn't send names under %s to an address Laneway listens on (%s):\n", c.root, joinAddrs(c.targets))
+	fmt.Fprintf(&b, "DNS doesn't send names under %s to an address Barn listens on (%s):\n", c.root, joinAddrs(c.targets))
 	for _, n := range c.failed() {
 		fmt.Fprintf(&b, "  %s\n", n.problem)
 	}

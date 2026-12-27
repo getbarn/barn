@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // The rustfs Plugin is the first-party one, at the version go.mod pins:
@@ -30,7 +30,7 @@ func rustfsDaemon(t *testing.T, dash string, opts ...testkit.Option) *testkit.Da
 // answer.
 func s3Request(t *testing.T, d *testkit.Daemon, method, url, body string, header ...string) testkit.Response {
 	t.Helper()
-	req := signedS3Request(t, method, url, body, "laneway", "laneway", time.Now(), header...)
+	req := signedS3Request(t, method, url, body, pinnedPluginUser, "barn", time.Now(), header...)
 	res, err := d.HTTPS().Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, url, err)

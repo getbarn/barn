@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/engine"
+	"github.com/getbarn/barn/internal/engine"
 )
 
 const objectsManifest = `
@@ -51,7 +51,7 @@ func TestAnEngineManifestMayDeclareBucketCommands(t *testing.T) {
 	if got := m.Expand(b.Configure, map[string]string{"bucket": "shop-public", "public": "true", "origins": "https://shop.localhost https://feature.shop.localhost"}); !slices.Equal(got, []string{"sh", "-c", "configure", "sh", "shop-public", "true", "https://shop.localhost https://feature.shop.localhost"}) {
 		t.Fatalf("expanded configure command %q", got)
 	}
-	if got := m.Expand(b.List, nil); !slices.Equal(got, []string{"sh", "-c", "list --password=laneway"}) {
+	if got := m.Expand(b.List, nil); !slices.Equal(got, []string{"sh", "-c", "list --password=barn"}) {
 		t.Fatalf("expanded list command %q", got)
 	}
 	if !slices.Contains(m.Variables(), "objects_bucket") {
@@ -67,7 +67,7 @@ func TestAnEngineManifestMayDeclareBucketCommands(t *testing.T) {
 	}
 }
 
-func TestBucketCommandsLanewayCannotUseAreRefusedSayingWhy(t *testing.T) {
+func TestBucketCommandsBarnCannotUseAreRefusedSayingWhy(t *testing.T) {
 	without := func(key string) string {
 		var lines []string
 		for line := range strings.Lines(objectsManifest) {

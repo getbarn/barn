@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Once a Root Domain other than localhost is set, .localhost names are no
@@ -57,11 +57,11 @@ func TestAServiceDomainsLocalhostNameNamesItsURLUnderTheRootDomain(t *testing.T)
 	d.Engine.Serve(storeImage, storeServer("api"))
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", testkit.Plugin(t, "store"))
 
-	// No other test may serve files.laneway.localhost (see dashboard_test.go).
-	assertMovedPage(t, d, "https://files.laneway.localhost/photos/cat.jpg",
-		"https://files.laneway.rd-moved-service.example.test/photos/cat.jpg")
-	assertMovedError(t, "a GET for an object", d.Get("https://files.laneway.localhost/photos/cat.jpg"),
-		"https://files.laneway.rd-moved-service.example.test/photos/cat.jpg")
+	// No other test may serve files.barn.localhost (see dashboard_test.go).
+	assertMovedPage(t, d, "https://files.barn.localhost/photos/cat.jpg",
+		"https://files.barn.rd-moved-service.example.test/photos/cat.jpg")
+	assertMovedError(t, "a GET for an object", d.Get("https://files.barn.localhost/photos/cat.jpg"),
+		"https://files.barn.rd-moved-service.example.test/photos/cat.jpg")
 	if calls := d.Engine.Calls(); containsCall(calls, "start") {
 		t.Fatalf("a request to the .localhost name started the store's container: %v", calls)
 	}
@@ -105,7 +105,7 @@ func TestPlainHTTPStillSendsLocalhostNamesToHTTPSForTheirPage(t *testing.T) {
 }
 
 // An unknown .localhost name gets no certificate under a custom Root Domain
-// (see TestOnlyNamesLanewayServesUnderACustomRootDomainGetACertificate), so
+// (see TestOnlyNamesBarnServesUnderACustomRootDomainGetACertificate), so
 // its page is shown over plain HTTP rather than redirected to HTTPS.
 func TestAPageLoadOnAnUnknownLocalhostNameSaysNothingIsServedThere(t *testing.T) {
 	t.Parallel()

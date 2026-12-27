@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // The lifecycle events other than Preparing, Ready and Worktree removed,
@@ -56,13 +56,13 @@ func hookEffects(t *testing.T, events []string, effects ...map[string]any) strin
 }
 
 // hookedProject is a Project the hooked test Plugin's Recipe detects, with
-// laneway.toml config, whose hooks do what hooks (the hooks.json) says.
+// barn.toml config, whose hooks do what hooks (the hooks.json) says.
 func hookedProject(t *testing.T, name, config, hooks string) *gitfixture.Repo {
 	t.Helper()
 	return gitfixture.New(t, name).
 		WriteFile(".gitignore", ".env\n").
 		WriteFile("hooked", "").
-		WriteFile("laneway.toml", config).
+		WriteFile("barn.toml", config).
 		WriteFile("hooks.json", hooks).
 		Commit("a Project using the hooked Plugin")
 }
@@ -93,7 +93,7 @@ func TestAnUnlinkHookRunsItsCommandsInTheMainWorktreeOnceTheProjectIsUnlinked(t 
 	d.MustRunCLI(repo.Dir, "unlink")
 
 	waitForFile(t, ran, "unlink hook-unlink "+repo.Dir+"\n")
-	// The Project's .env isn't Laneway's to change any more.
+	// The Project's .env isn't Barn's to change any more.
 	if env := readFileOr(filepath.Join(repo.Dir, ".env"), ""); strings.Contains(env, "UNLINKED") {
 		t.Errorf("an Unlink hook's env effect changed the Unlinked Project's .env:\n%s", env)
 	}

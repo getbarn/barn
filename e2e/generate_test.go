@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Generators through Seam 1: the blocks test Plugin's Generator returns the
-// effects listed in the Project's blocks.json, and `lane generate blocks`
+// effects listed in the Project's blocks.json, and `barn generate blocks`
 // merges them into the Worktree's files.
 
 // blocksRepo is a Project whose blocks.json lists the effects the blocks
@@ -28,28 +28,28 @@ func TestGenerateWritesTheMarkdownBlockAGeneratorReturns(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := blocksRepo(t, d, "generate-markdown", `[
-  {"kind": "file", "file": {"path": "docs/NOTES.md", "markdown": "Use lane exec.\n"}}
+  {"kind": "file", "file": {"path": "docs/NOTES.md", "markdown": "Use barn exec.\n"}}
 ]`)
 
 	res := d.MustRunCLI(repo.Dir, "generate", "blocks")
 
 	assertContains(t, res.Stdout, "Created docs/NOTES.md")
 	doc := readFile(t, filepath.Join(repo.Dir, "docs", "NOTES.md"))
-	assertContains(t, lanewayBlock(t, doc), "\nUse lane exec.\n<!-- laneway:end -->")
+	assertContains(t, barnBlock(t, doc), "\nUse barn exec.\n<!-- barn:end -->")
 }
 
-func TestGenerateMergesJSONBlocksIntoAFileKeepingWhatLanewayDoesntOwn(t *testing.T) {
+func TestGenerateMergesJSONBlocksIntoAFileKeepingWhatBarnDoesntOwn(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := blocksRepo(t, d, "generate-json", `[
   {"kind": "file", "file": {"path": "tool.json", "json": {"new": {"$schema": "https://example.com/tool.json"}, "entries": [
-    {"at": ["servers", "laneway"], "value": {"command": "lane", "args": ["mcp"]}},
-    {"at": ["tasks"], "match": {"name": "laneway"}, "value": {"name": "laneway", "run": "lane worktree ready"}}
+    {"at": ["servers", "barn"], "value": {"command": "barn", "args": ["mcp"]}},
+    {"at": ["tasks"], "match": {"name": "barn"}, "value": {"name": "barn", "run": "barn worktree ready"}}
   ]}}}
 ]`)
 	const mine = `{
     "servers": {"mine": {"command": "my-server"}},
-    "tasks": [{"name": "lint", "run": "make lint"}, {"name": "laneway", "run": "old", "cwd": "."}],
+    "tasks": [{"name": "lint", "run": "make lint"}, {"name": "barn", "run": "old", "cwd": "."}],
     "theme": "dark"
 }
 `
@@ -65,15 +65,15 @@ func TestGenerateMergesJSONBlocksIntoAFileKeepingWhatLanewayDoesntOwn(t *testing
 		t.Errorf("json.new was added to an existing file:\n%s", merged)
 	}
 	servers := doc["servers"].(map[string]any)
-	if servers["mine"] == nil || servers["laneway"].(map[string]any)["command"] != "lane" {
-		t.Errorf("servers = %v, want mine kept and Laneway's set", servers)
+	if servers["mine"] == nil || servers["barn"].(map[string]any)["command"] != "barn" {
+		t.Errorf("servers = %v, want mine kept and Barn's set", servers)
 	}
 	tasks := doc["tasks"].([]any)
 	if len(tasks) != 2 || tasks[0].(map[string]any)["name"] != "lint" {
-		t.Fatalf("tasks = %v, want lint kept first and Laneway's in place", tasks)
+		t.Fatalf("tasks = %v, want lint kept first and Barn's in place", tasks)
 	}
-	if own := tasks[1].(map[string]any); own["run"] != "lane worktree ready" || own["cwd"] != "." {
-		t.Errorf("Laneway's task = %v, want its run set and the developer's cwd kept", own)
+	if own := tasks[1].(map[string]any); own["run"] != "barn worktree ready" || own["cwd"] != "." {
+		t.Errorf("Barn's task = %v, want its run set and the developer's cwd kept", own)
 	}
 	if doc["theme"] != "dark" {
 		t.Errorf("theme lost:\n%s", merged)
@@ -91,7 +91,7 @@ func TestGenerateStartsANewJSONFileFromTheBlocksNewObject(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	repo := blocksRepo(t, d, "generate-json-new", `[
   {"kind": "file", "file": {"path": "tool.json", "json": {"new": {"$schema": "https://example.com/tool.json"}, "entries": [
-    {"at": ["tasks"], "match": {"name": "laneway"}, "value": {"name": "laneway", "run": "lane worktree ready"}}
+    {"at": ["tasks"], "match": {"name": "barn"}, "value": {"name": "barn", "run": "barn worktree ready"}}
   ]}}}
 ]`)
 
@@ -102,8 +102,8 @@ func TestGenerateStartsANewJSONFileFromTheBlocksNewObject(t *testing.T) {
   "$schema": "https://example.com/tool.json",
   "tasks": [
     {
-      "name": "laneway",
-      "run": "lane worktree ready"
+      "name": "barn",
+      "run": "barn worktree ready"
     }
   ]
 }
@@ -114,8 +114,8 @@ func TestGenerateWritesNothingWhenOneFileCannotBeMerged(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := blocksRepo(t, d, "generate-broken", `[
-  {"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use lane exec.\n"}},
-  {"kind": "file", "file": {"path": "tool.json", "json": {"entries": [{"at": ["laneway"], "value": true}]}}}
+  {"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use barn exec.\n"}},
+  {"kind": "file", "file": {"path": "tool.json", "json": {"entries": [{"at": ["barn"], "value": true}]}}}
 ]`)
 	const broken = "{\n  \"servers\": [\n"
 	repo.WriteFile("tool.json", broken).Commit("broken tool config")
@@ -142,7 +142,7 @@ func TestGenerateRefusesAnEffectThePluginDoesntDeclareAndWritesNothing(t *testin
 }`)
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", plugin)
 	repo := gitfixture.New(t, "generate-undeclared").WriteFile("blocks.json", `[
-  {"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use lane exec.\n"}},
+  {"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use barn exec.\n"}},
   {"kind": "warning", "message": "something to know"}
 ]`).Commit("blocks")
 
@@ -160,7 +160,7 @@ func TestGenerateRefusesAFileBlockOutsideTheWorktree(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := blocksRepo(t, d, "generate-outside", `[
-  {"kind": "file", "file": {"path": "../escaped.md", "markdown": "Use lane exec.\n"}}
+  {"kind": "file", "file": {"path": "../escaped.md", "markdown": "Use barn exec.\n"}}
 ]`)
 
 	res := d.RunCLI(repo.Dir, "generate", "blocks")
@@ -176,7 +176,7 @@ func TestGenerateShowsTheGeneratorsWarnings(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	repo := blocksRepo(t, d, "generate-warnings", `[
-  {"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use lane exec.\n", "warning": "run the docs build"}},
+  {"kind": "file", "file": {"path": "NOTES.md", "markdown": "Use barn exec.\n", "warning": "run the docs build"}},
   {"kind": "warning", "message": "something to know"}
 ]`)
 
@@ -200,7 +200,7 @@ func TestGenerateNamesAPluginThatIsntInstalled(t *testing.T) {
 		t.Fatalf("generate succeeded for a Plugin that isn't installed:\n%s", res.Output())
 	}
 	assertContains(t, res.Stderr, "cursor")
-	assertContains(t, res.Stderr, "lane plugin add")
+	assertContains(t, res.Stderr, "barn plugin add")
 }
 
 func TestGenerateNamesTheUnknownFlagOrExtraArgumentAfterThePlugin(t *testing.T) {
@@ -219,7 +219,7 @@ func TestGenerateNamesTheUnknownFlagOrExtraArgumentAfterThePlugin(t *testing.T) 
 	} {
 		res := d.RunCLI(repo.Dir, tc.args...)
 		if res.ExitCode != 2 {
-			t.Errorf("lane %s exited %d, want 2:\n%s", strings.Join(tc.args, " "), res.ExitCode, res.Output())
+			t.Errorf("barn %s exited %d, want 2:\n%s", strings.Join(tc.args, " "), res.ExitCode, res.Output())
 		}
 		assertContains(t, res.Stderr, tc.want)
 	}
@@ -240,12 +240,12 @@ func TestGenerateRunsTheHarnessGeneratorsLikeHarnessAdd(t *testing.T) {
 		got := generate.MustRunCLI(viaGenerate.Dir, "generate", harness)
 
 		if got.Stdout != want.Stdout {
-			t.Errorf("lane generate %s said %q, want what lane harness add said: %q", harness, got.Stdout, want.Stdout)
+			t.Errorf("barn generate %s said %q, want what barn harness add said: %q", harness, got.Stdout, want.Stdout)
 		}
 		for _, file := range []string{".claude/settings.json", "t3.json", "AGENTS.md", "CLAUDE.md"} {
 			a, b := filepath.Join(viaHarness.Dir, file), filepath.Join(viaGenerate.Dir, file)
 			if readFileOrNone(t, a) != readFileOrNone(t, b) {
-				t.Errorf("%s: lane generate %s wrote %q, lane harness add %q", file, harness, readFileOrNone(t, b), readFileOrNone(t, a))
+				t.Errorf("%s: barn generate %s wrote %q, barn harness add %q", file, harness, readFileOrNone(t, b), readFileOrNone(t, a))
 			}
 		}
 	}
@@ -258,9 +258,9 @@ func TestGenerateBoostGivesBoostTheAgentInstructions(t *testing.T) {
 
 	res := d.MustRunCLI(repo.Dir, "generate", "boost")
 
-	assertContains(t, res.Stdout, "Created .ai/guidelines/laneway.md")
+	assertContains(t, res.Stdout, "Created "+pinnedBoostGuideline)
 	assertContains(t, res.Stderr, "php artisan boost:update")
-	assertContains(t, lanewayBlock(t, readFile(t, filepath.Join(repo.Dir, ".ai", "guidelines", "laneway.md"))), "lane info --json")
+	assertContains(t, barnBlock(t, readFile(t, filepath.Join(repo.Dir, filepath.FromSlash(pinnedBoostGuideline)))), pinnedHarnessCLI+" info --json")
 	assertNoFile(t, filepath.Join(repo.Dir, "AGENTS.md"))
 }
 
@@ -284,7 +284,7 @@ func TestAddingAGeneratorPluginShowsItsGeneratorsAndListShowsThem(t *testing.T) 
 
 	preview := d.RunCLIWithInput(d.Home, "n\n", "plugin", "add", plugin)
 
-	assertContains(t, preview.Stdout, "adds the Generator blocks, run with `lane generate blocks`")
+	assertContains(t, preview.Stdout, "adds the Generator blocks, run with `barn generate blocks`")
 	assertContains(t, preview.Stdout, "may merge blocks into files")
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", plugin)
 	assertContains(t, lineWith(t, d.MustRunCLI(d.Home, "plugin", "list").Stdout, "blocks"), "Generator blocks")

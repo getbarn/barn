@@ -14,21 +14,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/clock"
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // The slow tier for the rustfs Plugin: the first-party Plugin, at the
 // version go.mod pins, against the RustFS image it maps "1" to, on Docker
 // and Podman. Its clone and size commands fetch rc from GitHub, so these
-// tests need the network. With LANEWAY_PHP set to a php with the curl
+// tests need the network. With BARN_PHP set to a php with the curl
 // extension (as for TestARealLaravelApp...), PHP reaches the s3 Service
 // Domain over HTTPS too:
 //
-//	LANEWAY_SLOW=1 LANEWAY_PHP=/path/to/php go test ./e2e -run TestRustFS
+//	BARN_SLOW=1 BARN_PHP=/path/to/php go test ./e2e -run TestRustFS
 
 // rustfsImage is the image the first-party rustfs Plugin runs at version
 // "1", read from its manifest.
@@ -133,7 +133,7 @@ echo curl_getinfo($c, CURLINFO_RESPONSE_CODE), "\n", $out;
 `
 
 // phpRequest sends body to url from php over HTTPS, through the daemon's
-// proxy, trusting only Laneway's CA, and returns the answer's status and
+// proxy, trusting only Barn's CA, and returns the answer's status and
 // body.
 func phpRequest(t *testing.T, d *testkit.Daemon, php, method, rawURL, body string) (int, string) {
 	t.Helper()
@@ -215,7 +215,7 @@ func TestRustFSOnARealContainerEngine(t *testing.T) {
 				t.Fatalf("RustFS has the Buckets %q (%d), want %q:\n%s", got, list.StatusCode, want, list.Body)
 			}
 			// RustFS checks the signatures it accepts through the proxy.
-			forged := signedS3Request(t, "GET", s3URL+"/", "", "laneway", "not-the-password", time.Now())
+			forged := signedS3Request(t, "GET", s3URL+"/", "", pinnedPluginUser, "not-the-password", time.Now())
 			res, err := d.HTTPS().Do(forged)
 			if err != nil {
 				t.Fatal(err)
@@ -226,29 +226,29 @@ func TestRustFSOnARealContainerEngine(t *testing.T) {
 			// Presigned URLs, as temporaryUrl() and temporaryUploadUrl()
 			// make them, work through the s3 Domain: RustFS checks the
 			// signature in the query against the Host the proxy kept.
-			presignedPut := presignedS3URL(t, "PUT", s3URL+"/"+project+"/presigned.txt", "laneway", "laneway", time.Now(), 5*time.Minute)
+			presignedPut := presignedS3URL(t, "PUT", s3URL+"/"+project+"/presigned.txt", pinnedPluginUser, "barn", time.Now(), 5*time.Minute)
 			if res := presignedRequest(t, d, "PUT", presignedPut, "uploaded by a browser"); res.StatusCode != http.StatusOK {
 				t.Fatalf("a PUT to a presigned URL answered %d:\n%s", res.StatusCode, res.Body)
 			}
-			presignedGet := presignedS3URL(t, "GET", s3URL+"/"+project+"/presigned.txt", "laneway", "laneway", time.Now(), 5*time.Minute)
+			presignedGet := presignedS3URL(t, "GET", s3URL+"/"+project+"/presigned.txt", pinnedPluginUser, "barn", time.Now(), 5*time.Minute)
 			if res := presignedRequest(t, d, "GET", presignedGet, ""); res.StatusCode != http.StatusOK || res.Body != "uploaded by a browser" {
 				t.Fatalf("a GET of a presigned URL answered %d %q, want the object", res.StatusCode, res.Body)
 			}
 			if res := presignedRequest(t, d, "GET", strings.Replace(presignedGet, "presigned.txt", "invoices/1.txt", 1), ""); res.StatusCode != http.StatusForbidden {
 				t.Fatalf("a GET of a URL presigned for another object answered %d, want 403:\n%s", res.StatusCode, res.Body)
 			}
-			// And from PHP, over HTTPS trusting Laneway's CA, as an app's
+			// And from PHP, over HTTPS trusting Barn's CA, as an app's
 			// S3 client reaches the s3 Domain.
 			t.Run("php", func(t *testing.T) {
-				php := os.Getenv("LANEWAY_PHP")
+				php := os.Getenv("BARN_PHP")
 				if php == "" {
-					t.Skip("LANEWAY_PHP isn't set: set it to a php with the curl extension to reach the s3 Service Domain from PHP")
+					t.Skip("BARN_PHP isn't set: set it to a php with the curl extension to reach the s3 Service Domain from PHP")
 				}
-				upload := presignedS3URL(t, "PUT", s3URL+"/"+project+"/from-php.txt", "laneway", "laneway", time.Now(), 5*time.Minute)
+				upload := presignedS3URL(t, "PUT", s3URL+"/"+project+"/from-php.txt", pinnedPluginUser, "barn", time.Now(), 5*time.Minute)
 				if status, body := phpRequest(t, d, php, "PUT", upload, "uploaded by PHP"); status != http.StatusOK {
 					t.Fatalf("PHP's PUT to a presigned URL answered %d:\n%s", status, body)
 				}
-				download := presignedS3URL(t, "GET", s3URL+"/"+project+"/from-php.txt", "laneway", "laneway", time.Now(), 5*time.Minute)
+				download := presignedS3URL(t, "GET", s3URL+"/"+project+"/from-php.txt", pinnedPluginUser, "barn", time.Now(), 5*time.Minute)
 				if status, body := phpRequest(t, d, php, "GET", download, ""); status != http.StatusOK || body != "uploaded by PHP" {
 					t.Fatalf("PHP's GET of a presigned URL answered %d %q, want the object", status, body)
 				}

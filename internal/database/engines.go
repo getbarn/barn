@@ -1,9 +1,9 @@
 package database
 
-import "github.com/lanewayhq/laneway/internal/engine"
+import "github.com/getbarn/barn/internal/engine"
 
 // New is the database Engine called name, as config names it ([database]
-// engine), or nil if Laneway has none by that name: SQLite, or the Engine in
+// engine), or nil if Barn has none by that name: SQLite, or the Engine in
 // engines of a Service whose manifest has database commands (Commands). path
 // is the database file relative to the Worktree (only SQLite uses it);
 // server is how to reach the Service the databases live in (the zero Server

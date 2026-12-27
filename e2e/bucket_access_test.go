@@ -12,12 +12,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// Who can reach a Bucket, and from where (lanewayhq/laneway#97), through
+// Who can reach a Bucket, and from where (getbarn/barn#97), through
 // the fake object storage server (see buckets_test.go), which keeps each
 // Bucket's policy and CORS configuration as the Engine's configure command
 // set them and answers anonymous reads and CORS preflights by them.
@@ -50,7 +50,7 @@ func assertOrigins(t *testing.T, d *testkit.Daemon, name string, want ...string)
 }
 
 // waitForOrigins waits for the Bucket name to allow CORS from exactly
-// want, which Laneway sets in the background.
+// want, which Barn sets in the background.
 func waitForOrigins(t *testing.T, d *testkit.Daemon, name string, want ...string) {
 	t.Helper()
 	var got []string
@@ -195,12 +195,12 @@ func TestABucketThatCouldntFollowAnAliasChangeIsAWarningOnItsWorktreeUntilLinkin
 
 	warning := "the Bucket ba-alias-err--feature may not allow browsers on the Worktree's Aliases since they changed"
 	var info string
-	eventually(t, "lane info to warn about the Bucket", func() bool {
+	eventually(t, "barn info to warn about the Bucket", func() bool {
 		info = d.MustRunCLI(wt.Dir, "info").Stdout
 		return strings.Contains(info, warning)
 	})
 	assertContains(t, info, "configuring the Bucket ba-alias-err--feature: objects's configure command exited with status 1")
-	assertContains(t, info, "run `lane link` to try again")
+	assertContains(t, info, "run `barn link` to try again")
 	assertOrigins(t, d, "ba-alias-err--feature", "https://feature.ba-alias-err.localhost")
 
 	broken.Store(false)
@@ -209,7 +209,7 @@ func TestABucketThatCouldntFollowAnAliasChangeIsAWarningOnItsWorktreeUntilLinkin
 
 	assertOrigins(t, d, "ba-alias-err--feature", "https://feature.ba-alias-err.localhost", "https://checkout.ba-alias-err.localhost")
 	if info := d.MustRunCLI(wt.Dir, "info").Stdout; strings.Contains(info, warning) {
-		t.Fatalf("lane info still warns about the Bucket once it is configured:\n%s", info)
+		t.Fatalf("barn info still warns about the Bucket once it is configured:\n%s", info)
 	}
 }
 
@@ -249,11 +249,11 @@ func TestEachDeclaredBucketsNameIsAVariableEvenWhenAnotherConfigFileDeclaresIt(t
 	d := objectsDaemon(t)
 	repo := serviceProject(t, "ba-env", `objects = "1"`,
 		"[env]\nAWS_BUCKET = \"{objects_bucket}\"\nPUBLIC_BUCKET = \"{objects_bucket_user_uploads}\"\n\n").
-		WriteFile("laneway.local.toml", "[buckets.user_uploads]\npublic = true\n")
+		WriteFile("barn.local.toml", "[buckets.user_uploads]\npublic = true\n")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	d.MustRunCLI(repo.Dir, "worktree", "ready")
 	wt := repo.AddWorktree("feature")
-	writeTestFile(t, filepath.Join(wt.Dir, "laneway.local.toml"), "[buckets.user_uploads]\npublic = true\n")
+	writeTestFile(t, filepath.Join(wt.Dir, "barn.local.toml"), "[buckets.user_uploads]\npublic = true\n")
 	d.MustRunCLI(wt.Dir, "worktree", "ready")
 
 	assertContains(t, readFile(t, filepath.Join(repo.Dir, ".env")), "AWS_BUCKET=ba-env\nPUBLIC_BUCKET=ba-env-user-uploads\n")
@@ -365,7 +365,7 @@ func TestDeclaredBucketsAreCheckedLikeTheRestOfTheConfig(t *testing.T) {
 			if res.ExitCode == 0 {
 				t.Fatalf("link succeeded:\n%s", res.Output())
 			}
-			for _, want := range append([]string{"laneway.toml"}, tt.want...) {
+			for _, want := range append([]string{"barn.toml"}, tt.want...) {
 				assertContains(t, res.Stderr, want)
 			}
 		})

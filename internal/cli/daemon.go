@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/daemon"
-	"github.com/lanewayhq/laneway/internal/paths"
+	"github.com/getbarn/barn/internal/daemon"
+	"github.com/getbarn/barn/internal/paths"
 )
 
 // runDaemon runs the daemon until ctx is cancelled (main cancels it on SIGINT

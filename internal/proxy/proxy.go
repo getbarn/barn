@@ -1,6 +1,6 @@
 // Package proxy is the HTTPS front door: Caddy, embedded as a library
 // (ADR-0003), terminating TLS for every Domain under the Root Domain with certificates
-// from Laneway's local CA and reverse-proxying each request (WebSockets
+// from Barn's local CA and reverse-proxying each request (WebSockets
 // included) to the Process a Router picks.
 //
 // The Caddy config is fixed: routing decisions are made per request by the
@@ -33,7 +33,7 @@ import (
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 
-	"github.com/lanewayhq/laneway/internal/rootdomain"
+	"github.com/getbarn/barn/internal/rootdomain"
 
 	// The Caddy modules the config below uses.
 	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
@@ -51,7 +51,7 @@ type Router interface {
 	// Worktree is Preparing, it waits through that too if
 	// waitForPreparation is true, and otherwise returns ErrPreparing at
 	// once. It returns a *PreparationError if preparing failed, an error
-	// wrapping ErrUnknownDomain if domain is not one of Laneway's Domains;
+	// wrapping ErrUnknownDomain if domain is not one of Barn's Domains;
 	// any other error is shown to the user.
 	Upstream(ctx context.Context, domain string, waitForPreparation bool) (string, error)
 	// Begin is called when a request for domain arrives, and the func it
@@ -67,7 +67,7 @@ type Router interface {
 }
 
 // StaticRouter is a Router whose Processes may have a static directory:
-// files Laneway serves itself rather than sending the request to the Process
+// files Barn serves itself rather than sending the request to the Process
 // (spike #4: php artisan serve blocks on its log pipe when it serves every
 // asset). A GET or HEAD for a path that is an existing regular file there,
 // other than a .php script, is served from disk once Upstream has found the
@@ -91,7 +91,7 @@ var (
 
 // PreparationError is returned by a Router when preparing a Domain's
 // Worktree failed, so its Processes aren't started. The proxy shows it as
-// Laneway's preparation error page.
+// Barn's preparation error page.
 type PreparationError struct {
 	// Step is the step that failed, Output its last lines of output.
 	Step   string
@@ -104,7 +104,7 @@ func (e *PreparationError) Unwrap() error { return e.Err }
 
 // StartError is returned by a Router when a Domain's Primary Process failed
 // to start, or (Crashed) crashed after it had started and is restarting or
-// has failed. The proxy shows it as Laneway's error page.
+// has failed. The proxy shows it as Barn's error page.
 type StartError struct {
 	// Process is the Primary Process's name.
 	Process string
@@ -135,7 +135,7 @@ type Config struct {
 	// is asked for, so it may change while the Proxy runs;
 	// rootdomain.Default if nil.
 	RootDomain func() string
-	// Serves reports whether Laneway serves anything at name, a name under
+	// Serves reports whether Barn serves anything at name, a name under
 	// a Root Domain other than rootdomain.Default: only those get a
 	// certificate, and the .localhost names that move to one, so anyone
 	// reaching the proxy can't have it issue one for any name. Nil means
@@ -173,7 +173,7 @@ func Start(cfg Config) (*Proxy, error) {
 	if err := json.Unmarshal(caddyConfig(p.id, cfg), &caddyCfg); err != nil {
 		return nil, fmt.Errorf("proxy: building Caddy config: %w", err)
 	}
-	// The listener is Laneway's own, so addresses can be added and removed
+	// The listener is Barn's own, so addresses can be added and removed
 	// while Caddy serves it (see fanIn).
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -288,14 +288,14 @@ var (
 func configFor(id string) (Config, error) {
 	c, ok := configs.Load(id)
 	if !ok {
-		return Config{}, fmt.Errorf("no Laneway proxy with id %q", id)
+		return Config{}, fmt.Errorf("no Barn proxy with id %q", id)
 	}
 	return c.(Config), nil
 }
 
 // upstreamVar is the Caddy request variable the routing handler stores the
 // chosen upstream address in, for reverse_proxy to dial.
-const upstreamVar = "laneway.upstream"
+const upstreamVar = "barn.upstream"
 
 // caddyConfig is the whole Caddy config for one Proxy.
 func caddyConfig(id string, cfg Config) []byte {
@@ -314,8 +314,8 @@ func caddyConfig(id string, cfg Config) []byte {
 			"pki": map[string]any{
 				"certificate_authorities": map[string]any{
 					"local": map[string]any{
-						"name": "Laneway Local CA",
-						// Trusting the CA is `lane install`'s job; Caddy
+						"name": "Barn Local CA",
+						// Trusting the CA is `barn install`'s job; Caddy
 						// would try to do it with sudo.
 						"install_trust": false,
 					},
@@ -328,7 +328,7 @@ func caddyConfig(id string, cfg Config) []byte {
 						"on_demand": true,
 					}},
 					"on_demand": map[string]any{
-						"permission": map[string]any{"module": "laneway", "proxy": id},
+						"permission": map[string]any{"module": "barn", "proxy": id},
 					},
 				},
 				// Storage cleaning stamps an instance ID into Caddy's data
@@ -349,7 +349,7 @@ func caddyConfig(id string, cfg Config) []byte {
 						"tls_connection_policies": []any{map[string]any{}},
 						"routes": []any{map[string]any{
 							"handle": []any{
-								map[string]any{"handler": "laneway", "proxy": id},
+								map[string]any{"handler": "barn", "proxy": id},
 								map[string]any{
 									"handler":   "reverse_proxy",
 									"upstreams": []any{map[string]any{"dial": "{http.vars." + upstreamVar + "}"}},

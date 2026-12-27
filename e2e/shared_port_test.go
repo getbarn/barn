@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Engines sharing a standard port through Seam 1 (ADR-0005): MySQL and
@@ -52,7 +52,7 @@ func addSharedPortPlugins(t *testing.T, d *testkit.Daemon) {
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", twinPlugin(t))
 }
 
-// servicePort is the port `lane services` shows for engine at version.
+// servicePort is the port `barn services` shows for engine at version.
 func servicePort(t *testing.T, d *testkit.Daemon, engine, version string) string {
 	t.Helper()
 	return serviceRow(t, d, engine, version)[3]
@@ -64,7 +64,7 @@ func assertServed(t *testing.T, d *testkit.Daemon, port int, container string) {
 	t.Helper()
 	c := dialRedis(t, d, port)
 	defer c.conn.Close()
-	if got := c.do("AUTH", "laneway"); got != "+OK" {
+	if got := c.do("AUTH", "barn"); got != "+OK" {
 		t.Fatalf("AUTH on port %d = %q, want +OK", port, got)
 	}
 	if got := c.do("PING"); got != "+PONG" {
@@ -99,23 +99,23 @@ func TestTwoEnginesDefaultVersionsSharingAStandardPortBothLinkAndTheSecondGetsAP
 		assertFile(t, filepath.Join(wt.Dir, ".env"), "TWIN_PORT=57301\n")
 	}
 	check("after Linking")
-	assertServed(t, d, 7379, "laneway-kv-1")
-	assertServed(t, d, 57301, "laneway-twin-1")
+	assertServed(t, d, 7379, "barn-kv-1")
+	assertServed(t, d, 57301, "barn-twin-1")
 
 	d.MustRunCLI(second.Dir, "link", "--yes")
 	check("after Linking the second Project again")
 
 	d.Restart()
 	check("after the daemon restarted")
-	assertServed(t, d, 7379, "laneway-kv-1")
-	assertServed(t, d, 57301, "laneway-twin-1")
+	assertServed(t, d, 7379, "barn-kv-1")
+	assertServed(t, d, 57301, "barn-twin-1")
 }
 
-func TestARegistryWrittenByAnEarlierLanewayKeepsEveryRecordedPort(t *testing.T) {
+func TestARegistryWrittenByAnEarlierBarnKeepsEveryRecordedPort(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	d.Stop()
-	// An earlier Laneway gave only kv's default version the standard port,
+	// An earlier Barn gave only kv's default version the standard port,
 	// and versions 2 of kv and twin ports in their shared block, in the
 	// order they were registered.
 	writeFile(t, d.Paths.Registry(), `{"version": 1, "projects": [], "services": [

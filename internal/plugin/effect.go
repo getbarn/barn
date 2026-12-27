@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/fileblock"
+	"github.com/getbarn/barn/internal/fileblock"
 )
 
-// Effect is something a Plugin's hook, command or Generator asks Laneway to
-// do (see sdk.Effect); Kind says which fields apply. Laneway applies it, under its
+// Effect is something a Plugin's hook, command or Generator asks Barn to
+// do (see sdk.Effect); Kind says which fields apply. Barn applies it, under its
 // usual rules, only if the Plugin's manifest declares its kind. To add a
 // kind: add it to EffectKinds, its fields here, its check to check, and its
 // case to the daemon's applyEffect (internal/daemon/effects.go).
@@ -28,15 +28,15 @@ type Effect struct {
 	// File is a file effect's block, merged into the Worktree's files by
 	// fileblock.Apply.
 	File *fileblock.Block `json:"file,omitempty"`
-	// HTTP is an http effect's request, which Laneway sends (see
+	// HTTP is an http effect's request, which Barn sends (see
 	// HTTPRequest).
 	HTTP *HTTPRequest `json:"http,omitempty"`
 }
 
-// envKey is what an env file key may be, as in laneway.toml's env.
+// envKey is what an env file key may be, as in barn.toml's env.
 var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
 
-// check says what's wrong with an effect of a kind Laneway knows.
+// check says what's wrong with an effect of a kind Barn knows.
 func (e Effect) check() error {
 	switch e.Kind {
 	case EffectEnv:
@@ -77,7 +77,7 @@ func (p Plugin) CheckEffects(source string, effects []Effect) (allowed []Effect,
 			continue
 		}
 		if !p.Declares(e.Kind) {
-			warnings = append(warnings, fmt.Sprintf("%s returned %s effect, but its manifest doesn't declare it may %s, so Laneway refused it",
+			warnings = append(warnings, fmt.Sprintf("%s returned %s effect, but its manifest doesn't declare it may %s, so Barn refused it",
 				source, Article(e.Kind), EffectKinds[e.Kind]))
 			continue
 		}
@@ -86,7 +86,7 @@ func (p Plugin) CheckEffects(source string, effects []Effect) (allowed []Effect,
 			err = p.checkHost(e.HTTP)
 		}
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s returned %s effect that Laneway refused: %v", source, Article(e.Kind), err))
+			warnings = append(warnings, fmt.Sprintf("%s returned %s effect that Barn refused: %v", source, Article(e.Kind), err))
 			continue
 		}
 		allowed = append(allowed, e)

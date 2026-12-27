@@ -9,7 +9,7 @@ import (
 )
 
 // HTTPRequest is an http effect's request (see sdk.HTTPRequest), which
-// Laneway sends for the Plugin, since its module has no sockets. Laneway
+// Barn sends for the Plugin, since its module has no sockets. Barn
 // sends it only to a host the manifest lists under capabilities.http.
 type HTTPRequest struct {
 	Method  string            `json:"method"`

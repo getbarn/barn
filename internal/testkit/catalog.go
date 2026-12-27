@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
-	"github.com/lanewayhq/laneway/internal/catalog"
-	"github.com/lanewayhq/laneway/internal/daemon"
+	"github.com/getbarn/barn/internal/catalog"
+	"github.com/getbarn/barn/internal/daemon"
 )
 
 // WithCatalog makes the daemon fetch the Catalog from url and accept it only
@@ -62,7 +62,7 @@ func newCatalog(t testing.TB) *Catalog {
 }
 
 // firstPartyCatalog is what test daemons use unless given a Catalog: one
-// listing every first-party Plugin, as lanewayhq's does, so a test daemon
+// listing every first-party Plugin, as getbarn's does, so a test daemon
 // fetches them as a fresh install does and never reaches the real Catalog.
 // Tests that change what it serves make their own (NewCatalog).
 var firstPartyCatalog = sync.OnceValues(func() (*Catalog, error) {
@@ -89,7 +89,7 @@ func (c *Catalog) publishFirstParty(name string) error {
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "laneway-first-party-")
+	dir, err := os.MkdirTemp("", "barn-first-party-")
 	if err != nil {
 		return err
 	}
@@ -222,8 +222,8 @@ func (c *Catalog) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // SnapshotOption is Option, with the Catalog as it is now also built into
-// Laneway as its snapshot (see catalog.Location.Snapshot), as a release of
-// Laneway carries one, for a daemon that has never fetched the Catalog.
+// Barn as its snapshot (see catalog.Location.Snapshot), as a release of
+// Barn carries one, for a daemon that has never fetched the Catalog.
 func (c *Catalog) SnapshotOption() Option {
 	data, sig := c.signed()
 	return func(cfg *daemon.Config) {

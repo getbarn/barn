@@ -6,7 +6,7 @@
 // changes, or has commits not on its Project's Default Branch. A linked
 // Worktree is ready to Remove when it is merged and clean. A Worktree whose
 // merge status git couldn't read (merge.error, such as a Project with no
-// Default Branch) is in neither list: Laneway can't say.
+// Default Branch) is in neither list: Barn can't say.
 
 // failed is whether Worktree w failed preparing.
 export function failed(w) {

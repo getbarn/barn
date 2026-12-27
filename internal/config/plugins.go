@@ -5,14 +5,14 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/runtimes"
+	"github.com/getbarn/barn/internal/runtimes"
 )
 
-// Plugin version pins (spec #48): laneway.toml's [plugin_versions] table pins
+// Plugin version pins (spec #48): barn.toml's [plugin_versions] table pins
 // Catalog Plugins to version ranges, such as `mysql = "^1.2"`, so a team
 // stays on versions it has checked. Ranges are written as npm's are
 // (node-semver): `^1.2`, `~1.2.3`, `1.2` (any 1.2.x), `>=1.2 <2`, `1.2 || 2`.
-// Only laneway.toml and laneway.local.toml pin versions; a Recipe's or
+// Only barn.toml and barn.local.toml pin versions; a Recipe's or
 // Integration's layer can't.
 
 // PinDialect is the syntax of version ranges in [plugin_versions].
@@ -42,9 +42,9 @@ func (p Pin) Allows(version string) bool {
 	return err == nil && ok
 }
 
-// PluginPins are the version pins in dir's laneway.toml and
-// laneway.local.toml, by Plugin name. A Plugin laneway.local.toml pins is
-// pinned only by it, overriding laneway.toml's pin.
+// PluginPins are the version pins in dir's barn.toml and
+// barn.local.toml, by Plugin name. A Plugin barn.local.toml pins is
+// pinned only by it, overriding barn.toml's pin.
 func PluginPins(dir string) (map[string]Pin, error) {
 	layers, err := LoadLayers(dir)
 	if err != nil {

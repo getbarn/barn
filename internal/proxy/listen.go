@@ -124,21 +124,21 @@ func (f *fanIn) Unlisten(ip netip.Addr) {
 }
 
 // checkExtra refuses the addresses that mean every interface, including
-// 0.0.0.0 written as an IPv4-mapped IPv6 address (::ffff:0.0.0.0): Laneway
+// 0.0.0.0 written as an IPv4-mapped IPv6 address (::ffff:0.0.0.0): Barn
 // listens only on addresses it is given (ADR-0009).
 func checkExtra(ip netip.Addr) error {
 	if !ip.IsValid() {
 		return errors.New("no address to listen on")
 	}
 	if ip.Unmap().IsUnspecified() {
-		return fmt.Errorf("Laneway never listens on every interface, so not on %s", ip)
+		return fmt.Errorf("Barn never listens on every interface, so not on %s", ip)
 	}
 	return nil
 }
 
 // fanInNetwork is the Caddy network a Proxy's server listens on: its
 // "host" is the Proxy's id, which fanIns maps to the listener.
-const fanInNetwork = "laneway"
+const fanInNetwork = "barn"
 
 var fanIns sync.Map // Proxy id → *fanIn
 
@@ -146,7 +146,7 @@ func init() {
 	caddy.RegisterNetwork(fanInNetwork, func(_ context.Context, _, host, _ string, _ uint, _ net.ListenConfig) (any, error) {
 		f, ok := fanIns.Load(host)
 		if !ok {
-			return nil, fmt.Errorf("no Laneway proxy with id %q", host)
+			return nil, fmt.Errorf("no Barn proxy with id %q", host)
 		}
 		return f, nil
 	})

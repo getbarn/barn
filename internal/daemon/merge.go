@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitrepo"
 )
 
 // Merge status: whether each linked Worktree's work is safe on its Project's

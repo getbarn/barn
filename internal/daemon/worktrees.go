@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // worktreeDomain is a linked Worktree's Domain: <worktree>.<project>.<Root Domain>.
@@ -71,7 +71,7 @@ func (d *Daemon) syncWorktrees(ctx context.Context, p registry.Project) {
 		return
 	}
 	// Setup begins once the Registry knows the Worktree, so its setup
-	// steps see it as `lane` reports it.
+	// steps see it as `barn` reports it.
 	for _, w := range changes.Added {
 		ref := d.linkedWorktreeRef(p, w)
 		d.reclaimOrphans(p, ref)

@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitrepo"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitrepo"
+	"github.com/getbarn/barn/internal/registry"
 )
 
-// Removing a linked Worktree (POST /v1/worktree/remove). Laneway only runs
+// Removing a linked Worktree (POST /v1/worktree/remove). Barn only runs
 // git: `git worktree remove`, then `git branch -D` when the branch is merged
 // into the Default Branch or the developer asked. Git's worktree registry
 // stays the record (ADR-0004), so syncWorktrees then finds the Worktree gone
@@ -52,7 +52,7 @@ func (d *Daemon) removeWorktree(ctx context.Context, req api.RemoveRequest) (api
 		return res, err
 	}
 	res.Removed = true
-	d.log.Info("Worktree removed through Laneway", "project", p.Name, "worktree", w.Name, "path", w.Path)
+	d.log.Info("Worktree removed through Barn", "project", p.Name, "worktree", w.Name, "path", w.Path)
 	// The Default Branch itself is never deleted, whatever it is checked
 	// out as.
 	if res.Branch != "" && res.Branch != res.DefaultBranch && (res.Merged || req.DeleteBranch) {
@@ -101,7 +101,7 @@ func (d *Daemon) unlockWorktree(ctx context.Context, req api.UnlockRequest) (api
 		return res, err
 	}
 	res.Unlocked = true
-	d.log.Info("Worktree unlocked through Laneway", "project", p.Name, "worktree", w.Name, "lock", reason)
+	d.log.Info("Worktree unlocked through Barn", "project", p.Name, "worktree", w.Name, "lock", reason)
 	return res, nil
 }
 
@@ -120,7 +120,7 @@ func (d *Daemon) linkedTarget(ctx context.Context, dir, worktree, what string) (
 	if checkout.Main() {
 		return registry.Project{}, registry.Worktree{}, &api.Error{
 			Code: api.CodeMainWorktree,
-			Message: fmt.Sprintf("the main Worktree of %q can't be %s; run `lane unlink` there to Unlink the Project instead",
+			Message: fmt.Sprintf("the main Worktree of %q can't be %s; run `barn unlink` there to Unlink the Project instead",
 				p.Name, what),
 		}
 	}
@@ -203,7 +203,7 @@ func (d *Daemon) removal(ctx context.Context, p registry.Project, w registry.Wor
 	// the main Worktree's config.
 	cfg, err := d.plugins.ResolveDir(p.Path)
 	if err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("Laneway can't tell which databases and Buckets become Orphans: %v", err))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("Barn can't tell which databases and Buckets become Orphans: %v", err))
 		return res, nil
 	}
 	for _, o := range d.worktreeOrphans(p, d.linkedWorktreeRef(p, w), cfg, d.cfg.Clock.Now()) {

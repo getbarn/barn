@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/lanewayhq/laneway/internal/api"
+	"github.com/getbarn/barn/internal/api"
 )
 
 // UpdatePlugins updates installed Catalog Plugins (with req.Preview, only

@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
-// Plugin commands (`lane <plugin> <command>`) through Seam 1, with the tasks
+// Plugin commands (`barn <plugin> <command>`) through Seam 1, with the tasks
 // test Plugin (internal/testkit/testplugins/tasks): each of its commands
-// returns effects showing what Laneway does with them.
+// returns effects showing what Barn does with them.
 
 // tasksProject is a Linked Project with the tasks test Plugin added.
 func tasksProject(t *testing.T, d *testkit.Daemon, name string) *gitfixture.Repo {
@@ -73,7 +73,7 @@ func TestHelpForAPluginListsItsCommands(t *testing.T) {
 	res := d.MustRunCLI(d.Home, "tasks", "--help")
 
 	for _, want := range []string{
-		"Usage: lane tasks [--worktree <name>] <command> [args...]",
+		"Usage: barn tasks [--worktree <name>] <command> [args...]",
 		"Commands from Plugin tasks 0.1.0:",
 		"  greet   Say hello to each argument\n",
 		"  marker  Print the Worktree's marker file\n",
@@ -92,20 +92,20 @@ func TestAPluginCommandTheDeveloperMistypedListsThePluginsCommands(t *testing.T)
 	if res.ExitCode != 2 {
 		t.Errorf("a command the Plugin doesn't have exited %d, want 2:\n%s", res.ExitCode, res.Output())
 	}
-	assertContains(t, res.Stderr, "lane tasks: Plugin tasks has no command \"gret\"; `lane tasks --help` lists its commands")
+	assertContains(t, res.Stderr, "barn tasks: Plugin tasks has no command \"gret\"; `barn tasks --help` lists its commands")
 }
 
-func TestLaneHelpListsInstalledPluginsWithCommands(t *testing.T) {
+func TestBarnHelpListsInstalledPluginsWithCommands(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	d.MustRunCLI(d.Home, "plugin", "add", "--yes", testkit.Plugin(t, "tasks"))
 
 	res := d.MustRunCLI(d.Home, "--help")
 
-	assertContains(t, res.Stdout, "  tasks    Commands from Plugin tasks (lane tasks --help lists them)\n")
+	assertContains(t, res.Stdout, "  tasks    Commands from Plugin tasks (barn tasks --help lists them)\n")
 }
 
-func TestAPluginWithCommandsCantTakeTheNameOfOneOfLanewaysCommands(t *testing.T) {
+func TestAPluginWithCommandsCantTakeTheNameOfOneOfBarnsCommands(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	plugin := withManifest(t, testkit.Plugin(t, "tasks"), `{
@@ -120,7 +120,7 @@ func TestAPluginWithCommandsCantTakeTheNameOfOneOfLanewaysCommands(t *testing.T)
 	if res.ExitCode == 0 {
 		t.Fatalf("adding a Plugin called logs with commands exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "Plugin logs adds commands, run as `lane logs <command>`, but `lane logs` is Laneway's own command; rename the Plugin")
+	assertContains(t, res.Stderr, "Plugin logs adds commands, run as `barn logs <command>`, but `barn logs` is Barn's own command; rename the Plugin")
 	if list := d.MustRunCLI(d.Home, "plugin", "list"); !strings.Contains(list.Stdout, "No Plugins are installed") {
 		t.Errorf("the refused Plugin was added anyway:\n%s", list.Stdout)
 	}
@@ -133,7 +133,7 @@ func TestAddingAPluginShowsTheCommandsItAddsAndTheListNamesThem(t *testing.T) {
 	add := d.MustRunCLI(d.Home, "plugin", "add", "--yes", testkit.Plugin(t, "tasks"))
 	list := d.MustRunCLI(d.Home, "plugin", "list")
 
-	assertContains(t, add.Stdout, "adds the command `lane tasks greet`: Say hello to each argument\n")
+	assertContains(t, add.Stdout, "adds the command `barn tasks greet`: Say hello to each argument\n")
 	assertContains(t, list.Stdout, "command greet, command marker")
 }
 
@@ -144,7 +144,7 @@ func TestAPluginCommandsWarningsAreShown(t *testing.T) {
 
 	res := d.MustRunCLI(repo.Dir, "tasks", "warn", "the", "cache", "is", "stale")
 
-	assertContains(t, res.Stderr, "lane tasks: warning: the cache is stale\n")
+	assertContains(t, res.Stderr, "barn tasks: warning: the cache is stale\n")
 }
 
 func TestACommandAPluginCommandRunsThatFailsStopsTheRestAndTheCommandFails(t *testing.T) {
@@ -161,7 +161,7 @@ func TestACommandAPluginCommandRunsThatFailsStopsTheRestAndTheCommandFails(t *te
 	if strings.Contains(res.Stdout, "after") {
 		t.Errorf("the effect after the failed command was applied:\n%s", res.Stdout)
 	}
-	assertContains(t, res.Stderr, "lane tasks: stop: `sh -c echo before; exit 3` exited with status 3\n")
+	assertContains(t, res.Stderr, "barn tasks: stop: `sh -c echo before; exit 3` exited with status 3\n")
 }
 
 func TestAPluginCommandThatFailsSaysWhy(t *testing.T) {
@@ -174,7 +174,7 @@ func TestAPluginCommandThatFailsSaysWhy(t *testing.T) {
 	if res.ExitCode != 1 {
 		t.Errorf("exited %d, want 1:\n%s", res.ExitCode, res.Output())
 	}
-	assertContains(t, res.Stderr, "lane tasks: fail: the command `lane tasks fail`: tasks can't do that here\n")
+	assertContains(t, res.Stderr, "barn tasks: fail: the command `barn tasks fail`: tasks can't do that here\n")
 }
 
 func TestAnEffectKindAPluginDoesntDeclareIsRefusedWithAWarning(t *testing.T) {
@@ -184,7 +184,7 @@ func TestAnEffectKindAPluginDoesntDeclareIsRefusedWithAWarning(t *testing.T) {
 
 	res := d.MustRunCLI(repo.Dir, "tasks", "env")
 
-	assertContains(t, res.Stderr, "lane tasks: warning: Plugin tasks returned an env effect, but its manifest doesn't declare it may set keys in Worktrees' env files, so Laneway refused it\n")
+	assertContains(t, res.Stderr, "barn tasks: warning: Plugin tasks returned an env effect, but its manifest doesn't declare it may set keys in Worktrees' env files, so Barn refused it\n")
 	assertContains(t, res.Stdout, "still ran\n")
 	if env, _ := os.ReadFile(filepath.Join(repo.Dir, ".env")); strings.Contains(string(env), "TASKS") {
 		t.Errorf("the refused env effect was applied:\n%s", env)
@@ -202,7 +202,7 @@ func TestAPluginCommandOutsideALinkedProjectSaysToLinkIt(t *testing.T) {
 	if res.ExitCode != 1 {
 		t.Errorf("exited %d, want 1:\n%s", res.ExitCode, res.Output())
 	}
-	assertContains(t, res.Stderr, "is not Linked; run `lane link` there first")
+	assertContains(t, res.Stderr, "is not Linked; run `barn link` there first")
 }
 
 func TestAPluginCommandMustSayWhatItDoes(t *testing.T) {
@@ -220,5 +220,5 @@ func TestAPluginCommandMustSayWhatItDoes(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("adding a Plugin with a command without a summary exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "commands[0] (greet): summary isn't set; say what the command does, for `lane tasks --help`")
+	assertContains(t, res.Stderr, "commands[0] (greet): summary isn't set; say what the command does, for `barn tasks --help`")
 }

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/detect"
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // resolveFixture loads testdata/<name>'s config layers and resolves them
@@ -215,7 +215,7 @@ func TestTheBucketCopyLimitIsASizeWithAUnitLaterLayersWinning(t *testing.T) {
 	res := mustResolveFixture(t, "bucket-copy-limit")
 
 	if res.BucketCopyLimit == nil || *res.BucketCopyLimit != 2684354560 {
-		t.Fatalf("BucketCopyLimit = %v, want 2.5 GiB (2684354560 bytes) from laneway.local.toml", res.BucketCopyLimit)
+		t.Fatalf("BucketCopyLimit = %v, want 2.5 GiB (2684354560 bytes) from barn.local.toml", res.BucketCopyLimit)
 	}
 }
 
@@ -334,7 +334,7 @@ func TestResolveDirReportsInvalidConfig(t *testing.T) {
 	}
 }
 
-// What `lane init` writes must mean the same thing as the config it was
+// What `barn init` writes must mean the same thing as the config it was
 // resolved from, whether or not the Recipe still detects the Project.
 func TestTheResolvedConfigWrittenAsALayerResolvesToItself(t *testing.T) {
 	for _, fixture := range []string{"committed-only", "local-overrides", "recipe-defaults", "recipe-reenabled", "primary-moved", "start-timeout", "env-layers", "no-http", "start-modes"} {

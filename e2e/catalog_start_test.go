@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Fetching Linked Projects' Catalog Plugins when the daemon starts (issue
 // #78): an upgrade that leaves the installed Plugins behind, such as one to
-// a Laneway whose binary no longer carries them, is simulated by removing
+// a Barn whose binary no longer carries them, is simulated by removing
 // the installed Plugins while the daemon is stopped.
 
 // upgrade stops the daemon, removes every installed Plugin and starts it
@@ -58,7 +58,7 @@ func TestOnStartTheDaemonFetchesTheCatalogPluginsALinkedProjectNeedsAndServesIts
 	eventuallyInBackground(t, "kv to be fetched again", func() bool { return slices.Contains(installedPlugins(t, d), "kv") })
 	eventuallyInBackground(t, "the kv Service to be served again", func() bool { return servesService(t, d, "kv") })
 	c := dialRedis(t, d, 7379)
-	if got := c.do("AUTH", "laneway"); got != "+OK" {
+	if got := c.do("AUTH", "barn"); got != "+OK" {
 		t.Fatalf("AUTH after the upgrade = %q, want +OK", got)
 	}
 }
@@ -136,7 +136,7 @@ func TestAlwaysProcessesStartOnceTheDaemonFetchesThePluginsTheirConfigNeeds(t *t
 	d := catalogDaemon(t, cat)
 	pid := filepath.Join(gitfixture.TempDir(t), "worker.pid")
 	repo := gitfixture.New(t, "kv-always").
-		WriteFile("laneway.toml", fmt.Sprintf("[services]\nkv = \"1\"\n"+
+		WriteFile("barn.toml", fmt.Sprintf("[services]\nkv = \"1\"\n"+
 			"[processes.worker]\ncommand = %q\nstart_mode = \"always\"\n", "echo $$ > "+pid+"; exec sleep 600")).
 		Commit("an always Process using kv")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
@@ -152,7 +152,7 @@ func TestAlwaysProcessesStartOnceTheDaemonFetchesThePluginsTheirConfigNeeds(t *t
 	waitForPID(t, pid)
 }
 
-func TestPluginsTheDaemonCouldntFetchOnStartAreAWarningOnTheProjectUntilLaneDoctorFetchesThem(t *testing.T) {
+func TestPluginsTheDaemonCouldntFetchOnStartAreAWarningOnTheProjectUntilBarnDoctorFetchesThem(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(testkit.Plugin(t, "kv"))
@@ -163,7 +163,7 @@ func TestPluginsTheDaemonCouldntFetchOnStartAreAWarningOnTheProjectUntilLaneDoct
 
 	upgrade(t, d)
 
-	const warning = "this Project needs Plugins from the Catalog that Laneway couldn't fetch: kv"
+	const warning = "this Project needs Plugins from the Catalog that Barn couldn't fetch: kv"
 	var seen []string
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -176,15 +176,15 @@ func TestPluginsTheDaemonCouldntFetchOnStartAreAWarningOnTheProjectUntilLaneDoct
 	})
 	status := d.MustRunCLI(d.Home, "status").Stdout
 	assertContains(t, status, `warning: Project "kv-offline": `+warning)
-	assertContains(t, status, "run `lane doctor` in the Project to fetch them")
+	assertContains(t, status, "run `barn doctor` in the Project to fetch them")
 	assertContains(t, d.MustRunCLI(repo.Dir, "info").Stdout, "warning: "+warning)
-	assertContains(t, d.MustRunCLI(repo.Dir, "worktree", "ready").Stderr, "lane worktree: warning: "+warning)
+	assertContains(t, d.MustRunCLI(repo.Dir, "worktree", "ready").Stderr, "barn worktree: warning: "+warning)
 
 	cat.Online()
 	d.RunCLI(repo.Dir, "doctor")
 
 	if w := projectWarnings(t, d, "kv-offline"); len(w) > 0 {
-		t.Fatalf("the Project still warns after lane doctor fetched its Plugins: %q", w)
+		t.Fatalf("the Project still warns after barn doctor fetched its Plugins: %q", w)
 	}
 	assertNotContains(t, d.MustRunCLI(d.Home, "status").Stdout, "warning:")
 	eventuallyInBackground(t, "the kv Service to be served", func() bool { return servesService(t, d, "kv") })
@@ -213,7 +213,7 @@ func kvEnvProject(t *testing.T, name string) *gitfixture.Repo {
 	t.Helper()
 	return gitfixture.New(t, name).
 		WriteFile(".gitignore", ".env\n").
-		WriteFile("laneway.toml", "[env]\nKV_PORT = \"{kv_port}\"\n\n[services]\nkv = \"1\"\n").
+		WriteFile("barn.toml", "[env]\nKV_PORT = \"{kv_port}\"\n\n[services]\nkv = \"1\"\n").
 		Commit("declare a kv Service")
 }
 
@@ -227,18 +227,18 @@ func setupState(t *testing.T, d *testkit.Daemon, dir string) string {
 	return info.Worktree.Setup.State
 }
 
-func TestWithoutEverReachingTheCatalogAConfigErrorOnStartIsntPutDownToPluginsLanewayCouldntFetch(t *testing.T) {
+func TestWithoutEverReachingTheCatalogAConfigErrorOnStartIsntPutDownToPluginsBarnCouldntFetch(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Offline()
 	d := catalogDaemon(t, cat)
 	repo := gitfixture.New(t, "never-checked").
 		WriteFile(".gitignore", ".env\n").
-		WriteFile("laneway.toml", "[env]\nAPP_URL = \"{url}\"\n").
+		WriteFile("barn.toml", "[env]\nAPP_URL = \"{url}\"\n").
 		Commit("an env var")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	d.Stop()
-	if err := os.WriteFile(filepath.Join(repo.Dir, "laneway.toml"), []byte("[env]\nAPP_URL = \"{domian}\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo.Dir, "barn.toml"), []byte("[env]\nAPP_URL = \"{domian}\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -279,11 +279,11 @@ func TestFetchingAPluginLeavesTheAlwaysProcessesOfProjectsNotUsingItAsTheyAre(t 
 	}
 }
 
-func TestAWorktreeSetUpWithoutAPluginItNeedsIsSetUpAgainOnceLaneDoctorFetchesIt(t *testing.T) {
+func TestAWorktreeSetUpWithoutAPluginItNeedsIsSetUpAgainOnceBarnDoctorFetchesIt(t *testing.T) {
 	t.Parallel()
 	cat := testkit.NewCatalog(t)
 	cat.Publish(testkit.Plugin(t, "layers"))
-	cat.Offline() // Laneway has never reached it
+	cat.Offline() // Barn has never reached it
 	d := catalogDaemon(t, cat)
 	repo := gitfixture.New(t, "assets-later").
 		WriteFile("assets.json", layerJSON(t, map[string]any{"worktree": map[string]any{"on_create": []string{"touch assets-set-up"}}})).
@@ -309,7 +309,7 @@ func TestAWorktreeSetUpWithoutAPluginItNeedsIsSetUpAgainOnceLaneDoctorFetchesIt(
 func alwaysProject(t *testing.T, name, extra, pidFile string) *gitfixture.Repo {
 	t.Helper()
 	return gitfixture.New(t, name).
-		WriteFile("laneway.toml", fmt.Sprintf("%s[processes.worker]\ncommand = %q\nstart_mode = \"always\"\n",
+		WriteFile("barn.toml", fmt.Sprintf("%s[processes.worker]\ncommand = %q\nstart_mode = \"always\"\n",
 			extra, "echo $$ > "+pidFile+"; exec sleep 600")).
 		Commit("an always Process")
 }

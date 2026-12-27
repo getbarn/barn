@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/client"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/client"
 )
 
 func runLogs(ctx context.Context, env Env, args []string) error {

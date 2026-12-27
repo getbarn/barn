@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/container"
-	"github.com/lanewayhq/laneway/internal/container/containertest"
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/container/containertest"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Buckets through Seam 1: the objects test Plugin
@@ -50,7 +50,7 @@ func s3(t *testing.T, d *testkit.Daemon, method, path, body string) (int, string
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=laneway/20261109/us-east-1/s3/aws4_request")
+	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=barn/20261109/us-east-1/s3/aws4_request")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -228,8 +228,8 @@ func TestDeclaringObjectStorageInAReadyProjectAndLinkingAgainMakesItsBuckets(t *
 
 	// The objects Plugin is installed already, so Linking fetches nothing.
 	declared := "[services]\nobjects = \"1\"\n\n[buckets.public]\npublic = true\n"
-	repo.WriteFile("laneway.toml", declared)
-	wt.WriteFile("laneway.toml", declared)
+	repo.WriteFile("barn.toml", declared)
+	wt.WriteFile("barn.toml", declared)
 	d.MustRunCLI(repo.Dir, "link")
 	d.MustRunCLI(repo.Dir, "worktree", "ready")
 	d.MustRunCLI(wt.Dir, "worktree", "ready")
@@ -249,7 +249,7 @@ func TestDeclaringAnotherBucketInAReadyProjectAndLinkingAgainMakesIt(t *testing.
 	d.MustRunCLI(repo.Dir, "worktree", "ready")
 	assertBuckets(t, d, "bk-more")
 
-	repo.WriteFile("laneway.toml", "[services]\nobjects = \"1\"\n\n[buckets.exports]\n")
+	repo.WriteFile("barn.toml", "[services]\nobjects = \"1\"\n\n[buckets.exports]\n")
 	d.MustRunCLI(repo.Dir, "link")
 	d.MustRunCLI(repo.Dir, "worktree", "ready")
 

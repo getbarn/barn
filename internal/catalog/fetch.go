@@ -23,21 +23,23 @@ import (
 	"time"
 )
 
-// DefaultURL is where Laneway fetches the Catalog from: the latest release of
-// lanewayhq/plugins, which publishes it after the maintainer approves its
-// signing (see that repository's docs/releasing.md).
+// DefaultURL is where Barn fetches the Catalog from: the latest release of
+// the first-party plugins repository, which publishes it after the maintainer
+// approves its signing (see that repository's docs/releasing.md).
+// TODO: switch to github.com/getbarn/plugins once that repository publishes a
+// signed Catalog.
 const DefaultURL = "https://github.com/lanewayhq/plugins/releases/latest/download/catalog.json"
 
-// catalogKey is the base64 Ed25519 public key built into Laneway: the public
-// half of lanewayhq/plugins' Catalog signing key (its keys/catalog.pub).
-// Laneway refuses any Catalog not signed with it. Changing it needs a Laneway
-// release, and Laneways built before then refuse Catalogs signed with the new
-// key (see lanewayhq/plugins' keys/README.md). After changing it, refresh
+// catalogKey is the base64 Ed25519 public key built into Barn: the public
+// half of getbarn/plugins' Catalog signing key (its keys/catalog.pub).
+// Barn refuses any Catalog not signed with it. Changing it needs a Barn
+// release, and Barns built before then refuse Catalogs signed with the new
+// key (see getbarn/plugins' keys/README.md). After changing it, refresh
 // the Catalog snapshot (snapshot.go), which must be signed with it.
 const catalogKey = "3jCN1VXjJCoBRm+mO2vDBfi4gPou8HaDqKWtPEweLtE="
 
 // DefaultKey is the key the Catalog must be signed with: the one built into
-// Laneway.
+// Barn.
 var DefaultKey = func() ed25519.PublicKey {
 	key, err := base64.StdEncoding.DecodeString(catalogKey)
 	if err != nil || len(key) != ed25519.PublicKeySize {
@@ -46,7 +48,7 @@ var DefaultKey = func() ed25519.PublicKey {
 	return key
 }()
 
-// download is how Laneway downloads one kind of file: at most limit bytes,
+// download is how Barn downloads one kind of file: at most limit bytes,
 // so a misbehaving server can't fill the disk or memory, each attempt
 // taking at most attempt, and every attempt and the waits between them
 // together at most budget. Linking waits for them.
@@ -56,7 +58,7 @@ type download struct {
 	budget  time.Duration
 }
 
-// downloadPolicy is how Laneway downloads the Catalog, its signature and
+// downloadPolicy is how Barn downloads the Catalog, its signature and
 // releases, and how many times, and how patiently, it tries one again when
 // it fails temporarily, such as with a 5xx status (see temporary).
 type downloadPolicy struct {
@@ -72,7 +74,7 @@ type downloadPolicy struct {
 // defaultDownloads tries a download three times, over about three seconds
 // when it fails fast, as GitHub's intermittent 504s do. The first attempt at
 // the Catalog or a release may take as long as the whole download could
-// before Laneway tried one again, and its budget leaves time for another
+// before Barn tried one again, and its budget leaves time for another
 // attempt after one that hangs.
 var defaultDownloads = downloadPolicy{
 	attempts:  3,
@@ -84,20 +86,20 @@ var defaultDownloads = downloadPolicy{
 
 // Location is where the Catalog is fetched from, the key it must be signed
 // with, and the snapshot of it to fall back on. The zero Location is
-// Laneway's own (DefaultURL, DefaultKey, and the snapshot built into
-// Laneway); tests serve their own Catalog signed with a test key.
+// Barn's own (DefaultURL, DefaultKey, and the snapshot built into
+// Barn); tests serve their own Catalog signed with a test key.
 type Location struct {
 	URL string
 	Key ed25519.PublicKey
 	// Snapshot is a copy of the Catalog, and SnapshotSig its signature,
 	// read when neither the Catalog nor a copy kept from an earlier fetch
 	// can be (see snapshot.go). Without a URL, it is the one built into
-	// Laneway, if there is one yet.
+	// Barn, if there is one yet.
 	Snapshot, SnapshotSig []byte
 }
 
 // Source fetches the Catalog and its Plugins' releases. It keeps the last
-// Catalog it verified in a directory, so that Laneway still knows what a
+// Catalog it verified in a directory, so that Barn still knows what a
 // Project needs when it can't reach the Catalog.
 type Source struct {
 	loc       Location
@@ -130,7 +132,7 @@ func NewSource(loc Location, dir string) *Source {
 func (s *Source) URL() string { return s.loc.URL }
 
 // Load fetches the Catalog and checks its signature, keeping a copy. When it
-// can't (Laneway is offline, or the Catalog is refused), it returns the copy
+// can't (Barn is offline, or the Catalog is refused), it returns the copy
 // kept last time, or else the Location's snapshot, if there is one, along
 // with the error saying why it couldn't. cat is nil only when there's none
 // of them.
@@ -171,7 +173,7 @@ func (s *Source) fetch(ctx context.Context) (*Catalog, []byte, []byte, error) {
 	}
 	cat, err := Verify(data, sig, s.loc.Key)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("Laneway refused it: %w", err)
+		return nil, nil, nil, fmt.Errorf("Barn refused it: %w", err)
 	}
 	return cat, data, sig, nil
 }
@@ -222,7 +224,7 @@ func (s *Source) Fetch(ctx context.Context, r Release, dir string) error {
 		return err
 	}
 	if sum := SHA256(data); sum != r.SHA256 {
-		return refusedf("Laneway refused the release downloaded from %s: its SHA-256 is %s, but the Catalog lists %s", u, sum, r.SHA256)
+		return refusedf("Barn refused the release downloaded from %s: its SHA-256 is %s, but the Catalog lists %s", u, sum, r.SHA256)
 	}
 	if err := unpack(data, dir); err != nil {
 		return fmt.Errorf("unpacking the release downloaded from %s: %w", u, err)
@@ -307,7 +309,7 @@ func (s *Source) getOnce(ctx context.Context, u string, dl download) ([]byte, er
 		return nil, markIfTemporary(ctx, u, dl, fmt.Errorf("GET %s: %w", u, err))
 	}
 	if int64(len(data)) > dl.limit {
-		return nil, fmt.Errorf("GET %s: it is larger than the %d bytes Laneway accepts", u, dl.limit)
+		return nil, fmt.Errorf("GET %s: it is larger than the %d bytes Barn accepts", u, dl.limit)
 	}
 	return data, nil
 }

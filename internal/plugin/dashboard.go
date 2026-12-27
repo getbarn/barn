@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // Dashboard links, badges and actions from Plugins (spec #48): a Plugin

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // signedS3Request is a request to rawURL signed with AWS Signature Version

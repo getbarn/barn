@@ -6,8 +6,8 @@ import (
 )
 
 // ServiceDomain is a Domain under the Dashboard's, <Label>.<Dashboard
-// Domain>, at which Laneway serves one of an Engine's published container
-// ports over HTTPS, such as Mailpit's inbox at mail.laneway.localhost. It
+// Domain>, at which Barn serves one of an Engine's published container
+// ports over HTTPS, such as Mailpit's inbox at mail.barn.localhost. It
 // serves the Service of the Engine's default version if one is served, else
 // the first served one, starting it on the first request.
 type ServiceDomain struct {
@@ -26,7 +26,7 @@ var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 // maxLabel is the longest a DNS label may be.
 const maxLabel = 63
 
-// checkDomains reports the first Service Domain Laneway can't serve.
+// checkDomains reports the first Service Domain Barn can't serve.
 func (m *Manifest) checkDomains() error {
 	for i, d := range m.Domains {
 		key := fmt.Sprintf("domains[%d]", i)
@@ -62,7 +62,7 @@ func (m *Manifest) Domain(label string) (ServiceDomain, bool) {
 }
 
 // URL is the Service Domain's URL, under dashboardDomain, with no trailing
-// slash, such as https://s3.laneway.localhost.
+// slash, such as https://s3.barn.localhost.
 func (d ServiceDomain) URL(dashboardDomain string) string {
 	return "https://" + d.Label + "." + dashboardDomain
 }

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/recipe"
+	"github.com/getbarn/barn/internal/recipe"
 )
 
 // Lifecycle events a Plugin can hook (see sdk.Event…).

@@ -4,7 +4,7 @@
 // re-renders on every `orphans` event (and each minute, for the relative
 // times).
 //
-// Dropping now matches `lane gc`: "Drop all now" previews (POST /v1/gc
+// Dropping now matches `barn gc`: "Drop all now" previews (POST /v1/gc
 // with preview, which also finds leftover parallel test copies), asks, then
 // sends exactly the previewed list; "Drop" on a row sends just that one.
 // Both ask first.
@@ -23,7 +23,7 @@ export default {
     const render = (list) => {
       last = list;
       const header = pageHeader("Orphans",
-        ["Databases and Buckets of removed Worktrees and Unlinked Projects. Laneway drops each 24 hours after it was orphaned; " +
+        ["Databases and Buckets of removed Worktrees and Unlinked Projects. Barn drops each 24 hours after it was orphaned; " +
           "linking the Worktree again before then keeps it.",
         message ? h("span", { class: "status" }, message) : ""],
         [button("gc", "Drop all now", async () => (message = await dropAll(dash)))]);
@@ -84,7 +84,7 @@ async function dropOne(dash, o) {
   }
 }
 
-// dropAll does what `lane gc` does: preview, ask, drop what was listed.
+// dropAll does what `barn gc` does: preview, ask, drop what was listed.
 // It returns what happened, for the page to show.
 async function dropAll(dash) {
   const preview = await dash.api.post("/v1/gc", { preview: true });

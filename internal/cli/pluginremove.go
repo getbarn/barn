@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// runPluginRemove is `lane plugin remove <name>`: the daemon refuses while a
+// runPluginRemove is `barn plugin remove <name>`: the daemon refuses while a
 // Linked Project uses the Plugin.
 func runPluginRemove(ctx context.Context, env Env, args []string) error {
 	fs := newFlags(env, "plugin remove <name>")
@@ -13,7 +13,7 @@ func runPluginRemove(ctx context.Context, env Env, args []string) error {
 		return parseFlags(fs, args)
 	}
 	if fs.NArg() == 0 {
-		return usageError{"missing the Plugin's name, such as `lane plugin remove my-plugin`; `lane plugin list` lists them"}
+		return usageError{"missing the Plugin's name, such as `barn plugin remove my-plugin`; `barn plugin list` lists them"}
 	}
 	name := fs.Arg(0)
 	if err := parseFlags(fs, fs.Args()[1:]); err != nil {

@@ -7,14 +7,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lanewayhq/laneway/internal/api"
-	"github.com/lanewayhq/laneway/internal/bucket"
-	"github.com/lanewayhq/laneway/internal/config"
-	"github.com/lanewayhq/laneway/internal/engine"
-	"github.com/lanewayhq/laneway/internal/naming"
-	"github.com/lanewayhq/laneway/internal/prepare"
-	"github.com/lanewayhq/laneway/internal/recipe"
-	"github.com/lanewayhq/laneway/internal/registry"
+	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/bucket"
+	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/naming"
+	"github.com/getbarn/barn/internal/prepare"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 )
 
 // worktreeBucket is one of a Worktree's Buckets (ADR-0008).
@@ -237,7 +237,7 @@ func (d *Daemon) worktreeOriginsChanged(p registry.Project, w worktreeRef) {
 			// (prepareNewBuckets), which configure it.
 			d.bucketUnmade(w.dir, b.Name)
 			d.preparer.AddWarning(w.dir, fmt.Sprintf("the Bucket %s may not allow browsers on the Worktree's Aliases since they changed: %v; "+
-				"run `lane link` to try again", b.Name, err))
+				"run `barn link` to try again", b.Name, err))
 		}
 	})
 }

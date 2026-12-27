@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // Third-party Plugins from GitHub through Seam 1: each test serves its own
@@ -91,10 +91,10 @@ func TestANewGitHubReleaseIsntPickedUpUntilPluginUpdateWhichShowsItsNewHash(t *t
 		"Plugin procfile is up to date: 0.2.0, SHA-256 "+moduleSHA256(t, newer))
 }
 
-// namesPlugins is a repository whose committed laneway.toml names Plugins.
+// namesPlugins is a repository whose committed barn.toml names Plugins.
 func namesPlugins(t *testing.T, name, plugins string) *gitfixture.Repo {
 	t.Helper()
-	return gitfixture.New(t, name).WriteFile("laneway.toml", "plugins = ["+plugins+"]\n").Commit("name Plugins")
+	return gitfixture.New(t, name).WriteFile("barn.toml", "plugins = ["+plugins+"]\n").Commit("name Plugins")
 }
 
 func TestLinkingAProjectWhoseConfigNamesAPluginOutsideTheCatalogSaysToAddItByHandAndFetchesNothing(t *testing.T) {
@@ -108,8 +108,8 @@ func TestLinkingAProjectWhoseConfigNamesAPluginOutsideTheCatalogSaysToAddItByHan
 		t.Fatalf("Linking a Project naming a Plugin that isn't installed exited 0:\n%s", res.Output())
 	}
 	for _, want := range []string{
-		filepath.Join(repo.Dir, "laneway.toml") + ": plugins names notify, but no Plugin notify is installed, and it isn't in the Catalog",
-		"`lane plugin add github.com/<owner>/<repo>`",
+		filepath.Join(repo.Dir, "barn.toml") + ": plugins names notify, but no Plugin notify is installed, and it isn't in the Catalog",
+		"`barn plugin add github.com/<owner>/<repo>`",
 	} {
 		assertContains(t, res.Stderr, want)
 	}
@@ -148,10 +148,10 @@ func TestLinkingOfflineAProjectWhoseConfigNamesAPluginNotInstalledSaysHowToGetIt
 		t.Fatalf("Linking offline a Project naming a Plugin that isn't installed exited 0:\n%s", res.Output())
 	}
 	for _, want := range []string{
-		filepath.Join(repo.Dir, "laneway.toml") + ": plugins names notify, but no Plugin notify is installed",
+		filepath.Join(repo.Dir, "barn.toml") + ": plugins names notify, but no Plugin notify is installed",
 		"couldn't check whether the Catalog has it",
-		"run `lane link` again",
-		"`lane plugin add github.com/<owner>/<repo>`",
+		"run `barn link` again",
+		"`barn plugin add github.com/<owner>/<repo>`",
 	} {
 		assertContains(t, res.Stderr, want)
 	}
@@ -203,7 +203,7 @@ func TestConfigNamingACatalogPluginItsPinsAllowNoReleaseOfSaysSoRatherThanToAddI
 	t.Parallel()
 	d := catalogDaemon(t, fullCatalog(t))
 	repo := gitfixture.New(t, "names-pinned").
-		WriteFile("laneway.toml", "plugins = [\"layers\"]\n\n[plugin_versions]\nlayers = \"^2\"\n").
+		WriteFile("barn.toml", "plugins = [\"layers\"]\n\n[plugin_versions]\nlayers = \"^2\"\n").
 		Commit("name a pinned Plugin")
 
 	res := d.RunCLI(repo.Dir, "link", "--yes")

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
 )
 
 // A Rails-shaped Project for the Rails Recipe through Seam 1: its files, and
@@ -91,7 +91,7 @@ func TestLinkingARailsAppServesItWithRailsServerOnItsOwnPostgresDatabase(t *test
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	d.MustRunCLI(repo.Dir, "worktree", "ready")
 
-	url := fmt.Sprintf("postgresql://laneway:laneway@%s:5432/rails_main", d.ServiceHost())
+	url := fmt.Sprintf("postgresql://%s:barn@%s:5432/rails_main", pinnedPluginUser, d.ServiceHost())
 	if got := envValue(t, filepath.Join(repo.Dir, ".env"), "DATABASE_URL"); got != url {
 		t.Errorf("DATABASE_URL=%q in .env, want %q", got, url)
 	}
@@ -157,7 +157,7 @@ func TestAWorktreeStartOfARailsAppReportsRubyOutsideItsGemfile(t *testing.T) {
 	startByBrowsing(t, d, "rails-old-ruby.localhost")
 
 	out := waitForLogs(t, d, repo.Dir, []string{"logs", "web"}, "Runtime warning")
-	assertContains(t, out, `laneway: Runtime warning: Ruby 3.4.7 doesn't satisfy ruby file: ".ruby-version" in the Gemfile`)
+	assertContains(t, out, `barn: Runtime warning: Ruby 3.4.7 doesn't satisfy ruby file: ".ruby-version" in the Gemfile`)
 	assertContains(t, out, "mise use ruby@3.5")
 }
 
@@ -188,7 +188,7 @@ func TestARailsAppsProcfileDevWatchersRunAsProcessesReadingItsEnv(t *testing.T) 
 	startByBrowsing(t, d, "rails-procfile.localhost")
 
 	waitForLogs(t, d, repo.Dir, []string{"logs", "js"},
-		fmt.Sprintf("js watching for DATABASE_URL=postgresql://laneway:laneway@%s:5432/rails_procfile", d.ServiceHost()))
+		fmt.Sprintf("js watching for DATABASE_URL=postgresql://%s:barn@%s:5432/rails_procfile", pinnedPluginUser, d.ServiceHost()))
 }
 
 func TestARailsAppUsingSidekiqGetsRedisAtRedisURL(t *testing.T) {
@@ -201,24 +201,24 @@ func TestARailsAppUsingSidekiqGetsRedisAtRedisURL(t *testing.T) {
 		Commit("process jobs with Sidekiq")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 
-	url := fmt.Sprintf("redis://:laneway@%s:6379", d.ServiceHost())
+	url := fmt.Sprintf("redis://:barn@%s:6379", d.ServiceHost())
 	if got := envValue(t, filepath.Join(repo.Dir, ".env"), "REDIS_URL"); got != url {
 		t.Errorf("REDIS_URL=%q in .env, want %q", got, url)
 	}
 	c := dialRedis(t, d, 6379)
-	if got := c.do("AUTH", "laneway"); got != "+OK" {
+	if got := c.do("AUTH", "barn"); got != "+OK" {
 		t.Fatalf("AUTH = %q, want +OK from the Redis Service", got)
 	}
 	startByBrowsing(t, d, "rails-sidekiq.localhost")
 	waitForLogs(t, d, repo.Dir, []string{"logs", "worker"}, "sidekiq on "+url)
 }
 
-func TestARailsAppsSetupStepsAndLaneExecGetItsDatabaseURL(t *testing.T) {
+func TestARailsAppsSetupStepsAndBarnExecGetItsDatabaseURL(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)
 	railsStubs(t, d)
 	repo := railsRepo(t, "rails-exec-env", railsSQLiteYml).
-		WriteFile("laneway.toml", "[worktree]\non_create = [\"echo \\\"$DATABASE_URL\\\" > setup-saw\"]\n").
+		WriteFile("barn.toml", "[worktree]\non_create = [\"echo \\\"$DATABASE_URL\\\" > setup-saw\"]\n").
 		Commit("a setup step reading DATABASE_URL")
 	d.MustRunCLI(repo.Dir, "link", "--yes")
 	d.MustRunCLI(repo.Dir, "worktree", "ready")

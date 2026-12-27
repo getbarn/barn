@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lanewayhq/laneway/internal/gitfixture"
-	"github.com/lanewayhq/laneway/internal/testkit"
-	"github.com/lanewayhq/laneway/internal/testkit/pgwire"
+	"github.com/getbarn/barn/internal/gitfixture"
+	"github.com/getbarn/barn/internal/testkit"
+	"github.com/getbarn/barn/internal/testkit/pgwire"
 )
 
 // postgresProject is a Project whose database is a Postgres database, with
@@ -23,14 +23,14 @@ func postgresProject(t *testing.T, name, database string) *gitfixture.Repo {
 	t.Helper()
 	return gitfixture.New(t, name).
 		WriteFile(".gitignore", ".env\n").
-		WriteFile("laneway.toml", "[database]\nengine = \"postgres\"\n"+database+"\n"+
+		WriteFile("barn.toml", "[database]\nengine = \"postgres\"\n"+database+"\n"+
 			"[env]\nDB_HOST = \"{db_host}\"\nDB_PORT = \"{db_port}\"\nDB_DATABASE = \"{db}\"\n"+
 			"DB_USERNAME = \"{db_username}\"\nDB_PASSWORD = \"{db_password}\"\n").
 		Commit("declare a Postgres database")
 }
 
 // dialPostgres connects to the database db of the Postgres Service listening
-// on port on the daemon's Service host, as Laneway's shared user.
+// on port on the daemon's Service host, as Barn's shared user.
 func dialPostgres(t *testing.T, d *testkit.Daemon, port int, db string) *pgwire.Conn {
 	t.Helper()
 	conn, err := connectPostgres(d, port, db)
@@ -41,13 +41,22 @@ func dialPostgres(t *testing.T, d *testkit.Daemon, port int, db string) *pgwire.
 	return conn
 }
 
+// pinnedPluginUser and pinnedCopyMarkerTable are declared by the first-party
+// Engine manifests in the currently pinned github.com/lanewayhq/plugins
+// module. Switch these to Barn's names once go.mod pins
+// github.com/getbarn/plugins.
+const (
+	pinnedPluginUser      = "laneway"
+	pinnedCopyMarkerTable = "laneway_copy_in_progress"
+)
+
 func connectPostgres(d *testkit.Daemon, port int, db string) (*pgwire.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	return pgwire.Connect(ctx, pgwire.Config{
 		Addr:     net.JoinHostPort(d.ServiceHost(), strconv.Itoa(port)),
-		User:     "laneway",
-		Password: "laneway",
+		User:     pinnedPluginUser,
+		Password: "barn",
 		Database: db,
 	})
 }
@@ -84,7 +93,7 @@ func TestLinkingCreatesTheProjectsEmptyPostgresDatabase(t *testing.T) {
 
 	env := readFile(t, filepath.Join(repo.Dir, ".env"))
 	for _, line := range []string{"DB_HOST=" + d.ServiceHost(), "DB_PORT=5432", "DB_DATABASE=pg_link",
-		"DB_USERNAME=laneway", "DB_PASSWORD=laneway"} {
+		"DB_USERNAME=" + pinnedPluginUser, "DB_PASSWORD=barn"} {
 		assertContains(t, env, line+"\n")
 	}
 	conn := dialPostgres(t, d, 5432, "pg_link")
@@ -102,9 +111,9 @@ func TestPostgresDatabasesAreMadeByPsqlInsideTheServiceContainer(t *testing.T) {
 	wt := repo.AddWorktree("feature")
 	d.MustRunCLI(wt.Dir, "worktree", "ready")
 
-	// Created with psql, then copied with it: no connection of Laneway's
+	// Created with psql, then copied with it: no connection of Barn's
 	// own to the Service.
-	if n := countCalls(d.Engine.Calls(), "exec laneway-postgres-18 psql "); n < 2 {
+	if n := countCalls(d.Engine.Calls(), "exec barn-postgres-18 psql "); n < 2 {
 		t.Fatalf("psql ran %d times in the Postgres Service's container, want it to make both databases: %v", n, d.Engine.Calls())
 	}
 	conn := dialPostgres(t, d, 5432, "pg_psql__feature")
@@ -258,7 +267,7 @@ func TestAPinnedPostgresVersionGetsItsOwnPortAndGoesIdleOnceSetupIsDone(t *testi
 
 	assertContains(t, readFile(t, filepath.Join(repo.Dir, ".env")), "DB_PORT=54316\n")
 	if got := serviceRow(t, d, "postgres", "16"); !slices.Equal(got, []string{"postgres", "16", d.ServiceHost(), "54316", "running"}) {
-		t.Fatalf("`lane services` shows %v, want postgres:16 running on port 54316", got)
+		t.Fatalf("`barn services` shows %v, want postgres:16 running on port 54316", got)
 	}
 	if delay := waitForTimer(t, clk); delay != 15*time.Minute {
 		t.Fatalf("Idle scheduled after %s, want the default 15m", delay)

@@ -1,5 +1,5 @@
-// Command tasks is a test Plugin that adds commands, run as `lane tasks
-// <command>`, each returning effects that show what Laneway does with them.
+// Command tasks is a test Plugin that adds commands, run as `barn tasks
+// <command>`, each returning effects that show what Barn does with them.
 package main
 
 import (
@@ -25,7 +25,7 @@ func main() {
 			return []sdk.Effect{sdk.Exec("echo", "marker: "+strings.TrimSpace(string(data)))}, nil
 		},
 		"where": func(sdk.Project, []string) ([]sdk.Effect, error) {
-			return []sdk.Effect{sdk.Exec("sh", "-c", `echo "dir: $(pwd)"; echo "worktree: $LANEWAY_WORKTREE"`)}, nil
+			return []sdk.Effect{sdk.Exec("sh", "-c", `echo "dir: $(pwd)"; echo "worktree: $BARN_WORKTREE"`)}, nil
 		},
 		"warn": func(_ sdk.Project, args []string) ([]sdk.Effect, error) {
 			return []sdk.Effect{sdk.Warning(strings.Join(args, " "))}, nil
