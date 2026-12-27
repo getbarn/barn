@@ -27,7 +27,7 @@ type fanIn struct {
 }
 
 func newFanIn(primary net.Listener) *fanIn {
-	f := &fanIn{primary: primary, conns: make(chan net.Conn), closed: make(chan struct{}),
+	f := &fanIn{primary: primary, conns: make(chan net.Conn, 64), closed: make(chan struct{}),
 		extra: map[netip.Addr]net.Listener{}}
 	go f.acceptFrom(primary)
 	return f

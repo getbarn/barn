@@ -27,6 +27,61 @@ func MainDir(dir string) (string, bool) {
 	return filepath.Dir(commonDir), true
 }
 
+// resolveFast resolves a checkout when dir is the checkout root itself,
+// avoiding spawning `git rev-parse` for the common Daemon/Dashboard/CLI case.
+// Subdirectories, submodules, bare repositories, and error cases return false
+// so Resolve falls back to git.
+func resolveFast(dir string) (Checkout, bool) {
+	eval, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return Checkout{}, false
+	}
+	eval = filepath.Clean(eval)
+	dotGit := filepath.Join(eval, ".git")
+	fi, err := os.Lstat(dotGit)
+	if err != nil {
+		return Checkout{}, false
+	}
+	if fi.IsDir() {
+		if hfi, err := os.Stat(filepath.Join(dotGit, "HEAD")); err != nil || !hfi.Mode().IsRegular() {
+			return Checkout{}, false
+		}
+		return Checkout{MainDir: eval, Dir: eval}, true
+	}
+	if !fi.Mode().IsRegular() {
+		return Checkout{}, false
+	}
+	gitDir, ok := linkedGitDir(eval)
+	if !ok {
+		return Checkout{}, false
+	}
+	gitDir, err = filepath.EvalSymlinks(gitDir)
+	if err != nil {
+		return Checkout{}, false
+	}
+	gitDir = filepath.Clean(gitDir)
+	if hfi, err := os.Stat(filepath.Join(gitDir, "HEAD")); err != nil || !hfi.Mode().IsRegular() {
+		return Checkout{}, false
+	}
+	common, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return Checkout{}, false
+	}
+	commonDir := relativeTo(gitDir, strings.TrimSpace(string(common)))
+	commonDir, err = filepath.EvalSymlinks(commonDir)
+	if err != nil {
+		return Checkout{}, false
+	}
+	commonDir = filepath.Clean(commonDir)
+	if filepath.Base(commonDir) != ".git" {
+		return Checkout{}, false
+	}
+	if filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
+		return Checkout{}, false
+	}
+	return Checkout{MainDir: filepath.Dir(commonDir), Dir: eval, Name: filepath.Base(gitDir)}, true
+}
+
 // relativeTo is path, made absolute against dir if it is relative.
 func relativeTo(dir, path string) string {
 	if filepath.IsAbs(path) {

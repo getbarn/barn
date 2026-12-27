@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,9 @@ func NewDocker(socket string) *Docker {
 func (e *Docker) client() *http.Client {
 	e.once.Do(func() {
 		e.http = &http.Client{Transport: &http.Transport{
+			MaxIdleConns:        64,
+			MaxIdleConnsPerHost: 32,
+			IdleConnTimeout:     90 * time.Second,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
 				return d.DialContext(ctx, "unix", e.Socket)
@@ -404,10 +408,11 @@ func demux(r io.Reader, out *Output) error {
 			}
 			continue
 		}
-		var buf bytes.Buffer
-		if _, err := io.CopyN(&buf, br, n); err != nil {
+		start := len(*dst)
+		*dst = slices.Grow(*dst, int(n))[:start+int(n)]
+		if _, err := io.ReadFull(br, (*dst)[start:]); err != nil {
+			*dst = (*dst)[:start]
 			return err
 		}
-		*dst = append(*dst, buf.Bytes()...)
 	}
 }

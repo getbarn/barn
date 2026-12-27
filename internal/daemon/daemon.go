@@ -132,7 +132,7 @@ type Daemon struct {
 	proxy      *proxy.Proxy
 	redirect   *proxy.Redirect // nil if HTTPAddr couldn't be bound
 	caPage     http.Handler    // see capage.go
-	servedMu   sync.Mutex
+	servedMu   sync.RWMutex
 	served     map[string]*served // Worktree directory → what is served there
 	// servedHosts indexes served by host, the Domain without the Root
 	// Domain, which a new Root Domain doesn't change. Guarded by servedMu.
@@ -209,6 +209,10 @@ type Daemon struct {
 	// merges is the last merge status read for each Project and Worktree,
 	// see merge.go.
 	merges mergeCache
+
+	// events broadcasts live Dashboard snapshots across all SSE clients so
+	// multiple tabs share a single poll loop (see events.go).
+	events eventHub
 
 	// closing is closed (under syncMu) when Shutdown begins. It ends
 	// streaming responses, and Worktree syncs that start afterwards don't
@@ -420,6 +424,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	if derr := d.dashboard.Shutdown(ctx); err == nil {
 		err = derr
 	}
+	d.events.wait()
 	os.Remove(d.dashboardSocket())
 	d.watcher.Close()
 	d.stopListening()

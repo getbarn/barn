@@ -26,14 +26,15 @@ func (d *Daemon) control(ctx context.Context, action string, req api.ControlRequ
 	if err != nil {
 		return api.Worktree{}, err
 	}
-	i := slices.IndexFunc(d.apiProject(p).Worktrees, func(w api.Worktree) bool { return w.Path == checkout.Dir })
+	ap := d.apiProject(p)
+	i := slices.IndexFunc(ap.Worktrees, func(w api.Worktree) bool { return w.Path == checkout.Dir })
 	if i < 0 {
 		return api.Worktree{}, &api.Error{Code: api.CodeUnknownWorktree, Message: fmt.Sprintf("the Worktree at %s isn't served yet", checkout.Dir)}
 	}
-	w := d.apiProject(p).Worktrees[i]
-	d.servedMu.Lock()
+	w := ap.Worktrees[i]
+	d.servedMu.RLock()
 	s, ok := d.served[w.Path]
-	d.servedMu.Unlock()
+	d.servedMu.RUnlock()
 	if !ok {
 		return api.Worktree{}, &api.Error{Code: api.CodeUnknownWorktree, Message: fmt.Sprintf("the Worktree at %s isn't served yet", w.Path)}
 	}

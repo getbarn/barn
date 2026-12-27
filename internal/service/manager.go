@@ -128,7 +128,7 @@ type Manager struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	services map[string]*managed // by Name
 	closed   bool
 }
@@ -165,15 +165,22 @@ type managed struct {
 	// lifecycle serialises starting and stopping the container.
 	lifecycle sync.Mutex
 
-	mu    sync.Mutex
-	state string
-	addr  string // the container's published address while Running
-	err   string
-	conns map[net.Conn]bool
+	mu         sync.Mutex
+	state      string
+	addr       string         // the container's published address while Running
+	ports      map[int]string // container port → published host address while Running
+	verifiedAt time.Time      // wall-clock time the container was last confirmed running
+	err        string
+	conns      map[net.Conn]bool
 	// unserved is set once Unserve stops serving it: nothing may start
 	// its container again.
 	unserved bool
 }
+
+// forwardVerifyTTL is how long a running Service's cached published port
+// addresses are reused by Forward (Service Domains) without re-inspecting
+// the container via the container engine API.
+const forwardVerifyTTL = 2 * time.Second
 
 // Serve starts listening for the Service on its port, if it isn't served
 // yet. Its container starts on the first connection. In the background it
@@ -264,10 +271,32 @@ func (m *Manager) idleTimeout() time.Duration {
 }
 
 func (m *Manager) lookup(name string) (*managed, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	s, ok := m.services[name]
 	return s, ok
+}
+
+// LookupByEngine returns the name of the served Service for engineName:
+// defaultVersion if it is served, otherwise the lexicographically first
+// served version of engineName.
+func (m *Manager) LookupByEngine(engineName, defaultVersion string) (string, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var best string
+	for name := range m.services {
+		eng, ver, ok := strings.Cut(name, ":")
+		if !ok || eng != engineName {
+			continue
+		}
+		if ver == defaultVersion {
+			return name, true
+		}
+		if best == "" || name < best {
+			best = name
+		}
+	}
+	return best, best != ""
 }
 
 // Use records that a running Worktree uses the Service called name: it
@@ -288,7 +317,7 @@ func (m *Manager) Up(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("no Service %s", name)
 	}
-	_, err := s.ensure(ctx)
+	_, err := s.ensure(ctx, true)
 	return err
 }
 
@@ -312,7 +341,21 @@ func (m *Manager) Exec(ctx context.Context, name string, cmd []string) (containe
 	if !ok {
 		return container.Output{}, fmt.Errorf("no Service %s", name)
 	}
-	if _, err := s.ensure(ctx); err != nil {
+	if running, err := s.fastRunning(); err != nil {
+		return container.Output{}, err
+	} else if running {
+		out, err := m.opts.Engine.Exec(ctx, s.container, cmd)
+		if err == nil || ctx.Err() != nil || errors.Is(err, container.ErrUnavailable) {
+			return out, err
+		}
+		// The container may have been stopped behind Barn's back: verify and
+		// restart it if needed, then retry once.
+		if _, err := s.ensure(ctx, true); err != nil {
+			return container.Output{}, err
+		}
+		return m.opts.Engine.Exec(ctx, s.container, cmd)
+	}
+	if _, err := s.ensure(ctx, false); err != nil {
 		return container.Output{}, err
 	}
 	return m.opts.Engine.Exec(ctx, s.container, cmd)
@@ -326,20 +369,44 @@ func (m *Manager) Forward(ctx context.Context, name string, port int) (string, e
 	if !ok {
 		return "", fmt.Errorf("no Service %s", name)
 	}
+	if published, ok, err := s.fastPort(port); err != nil {
+		return "", err
+	} else if ok {
+		return published, nil
+	}
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	for attempt := 0; ; attempt++ {
+		if published, ok, err := s.fastPort(port); err != nil {
+			return "", err
+		} else if ok {
+			return published, nil
+		}
 		svc, _ := s.current()
 		if port == 0 || (port != svc.Engine.Port && port != svc.Engine.WebPort) {
 			return "", fmt.Errorf("Service %s doesn't publish port %d", name, port)
 		}
-		addr, err := s.ensure(ctx)
+		addr, err := s.ensureLocked(ctx, false)
 		if err != nil {
 			return "", err
+		}
+		if published, ok, err := s.fastPort(port); err != nil {
+			return "", err
+		} else if ok {
+			return published, nil
 		}
 		published, running, err := m.opts.Engine.Running(ctx, s.container, port)
 		switch {
 		case err != nil:
 			return "", fmt.Errorf("finding Service %s's port %d: %w", name, port, err)
 		case running && published != "":
+			s.mu.Lock()
+			if s.ports == nil {
+				s.ports = map[int]string{}
+			}
+			s.ports[port] = published
+			s.verifiedAt = time.Now()
+			s.mu.Unlock()
 			return published, nil
 		case attempt > 0:
 			return "", fmt.Errorf("Service %s isn't running", name)
@@ -370,12 +437,12 @@ func (m *Manager) Status(name string) (Status, bool) {
 
 // List is every Service's Status, sorted by name.
 func (m *Manager) List() []Status {
-	m.mu.Lock()
+	m.mu.RLock()
 	all := make([]*managed, 0, len(m.services))
 	for _, s := range m.services {
 		all = append(all, s)
 	}
-	m.mu.Unlock()
+	m.mu.RUnlock()
 	out := make([]Status, 0, len(all))
 	for _, s := range all {
 		out = append(out, s.status())
@@ -437,6 +504,8 @@ func (s *managed) prepare() {
 		s.mu.Lock()
 		if s.state == Stopped {
 			s.state, s.addr = Running, addr
+			s.ports = map[int]string{spec.Port: addr}
+			s.verifiedAt = time.Now()
 		}
 		s.mu.Unlock()
 		s.lifecycle.Unlock()
@@ -502,12 +571,64 @@ func (s *managed) handle(conn net.Conn) {
 	splice(conn, backend)
 }
 
+// fastAddr returns the cached published address if s is Running, without
+// taking s.lifecycle or querying the container engine.
+func (s *managed) fastAddr() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unserved {
+		return "", fmt.Errorf("Service %s is no longer served", s.Name())
+	}
+	if s.state == Running && s.addr != "" {
+		return s.addr, nil
+	}
+	return "", nil
+}
+
+// fastRunning reports whether s is believed Running, without taking
+// s.lifecycle or querying the container engine.
+func (s *managed) fastRunning() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unserved {
+		return false, fmt.Errorf("Service %s is no longer served", s.Name())
+	}
+	return s.state == Running, nil
+}
+
+// fastPort returns the cached published address for container port if s is
+// Running and recently verified, without taking s.lifecycle or querying the
+// container engine.
+func (s *managed) fastPort(port int) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unserved {
+		return "", false, fmt.Errorf("Service %s is no longer served", s.Name())
+	}
+	if port == 0 || (port != s.Engine.Port && port != s.Engine.WebPort) {
+		return "", false, fmt.Errorf("Service %s doesn't publish port %d", s.Name(), port)
+	}
+	if s.state == Running && time.Since(s.verifiedAt) < forwardVerifyTTL {
+		if published := s.ports[port]; published != "" {
+			return published, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // connect returns a connection to the ready container, starting it if
-// needed. If the container was stopped behind Barn's back, it is started
-// again.
+// needed. If the container was stopped behind Barn's back, dialing the
+// cached address fails immediately and the retry verifies and restarts it.
 func (s *managed) connect(ctx context.Context) (net.Conn, error) {
 	for attempt := 0; ; attempt++ {
-		addr, err := s.ensure(ctx)
+		var addr string
+		var err error
+		if attempt == 0 {
+			addr, err = s.fastAddr()
+		}
+		if addr == "" && err == nil {
+			addr, err = s.ensure(ctx, attempt > 0)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -528,22 +649,31 @@ func (s *managed) forget(addr string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state == Running && s.addr == addr {
-		s.state, s.addr = Stopped, ""
+		s.state, s.addr, s.ports, s.verifiedAt = Stopped, "", nil, time.Time{}
 	}
 }
 
 // ensure starts the container unless it is running, waits until it is
-// ready and returns its address.
-func (s *managed) ensure(ctx context.Context) (string, error) {
+// ready and returns its address. With verify, a Service already marked
+// Running is confirmed with the container engine first.
+func (s *managed) ensure(ctx context.Context, verify bool) (string, error) {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
+	return s.ensureLocked(ctx, verify)
+}
+
+// ensureLocked is ensure for a caller holding s.lifecycle.
+func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error) {
 	s.mu.Lock()
-	running, addr, unserved := s.state == Running, s.addr, s.unserved
+	running, addr, unserved, verifiedAt := s.state == Running, s.addr, s.unserved, s.verifiedAt
 	s.mu.Unlock()
 	if unserved {
 		return "", fmt.Errorf("Service %s is no longer served", s.Name())
 	}
 	if running {
+		if !verify && addr != "" && time.Since(verifiedAt) < forwardVerifyTTL {
+			return addr, nil
+		}
 		// Check with the engine rather than trusting the address: the
 		// container may have been stopped or restarted behind Barn's
 		// back, and its old port taken by something else. If the engine
@@ -555,6 +685,11 @@ func (s *managed) ensure(ctx context.Context) (string, error) {
 		case ok:
 			s.mu.Lock()
 			s.addr = now
+			if s.ports == nil {
+				s.ports = map[int]string{}
+			}
+			s.ports[s.spec.Port] = now
+			s.verifiedAt = time.Now()
 			s.mu.Unlock()
 			return now, nil
 		}
@@ -571,8 +706,9 @@ func (s *managed) ensure(ctx context.Context) (string, error) {
 	} else {
 		addr, err = s.m.opts.Engine.Start(ctx, s.spec)
 	}
+	ports := map[int]string{s.spec.Port: addr}
 	if err == nil {
-		err = s.waitReady(ctx, addr)
+		err = s.waitReady(ctx, addr, ports)
 	}
 	s.mu.Lock()
 	if err != nil {
@@ -580,7 +716,7 @@ func (s *managed) ensure(ctx context.Context) (string, error) {
 		s.mu.Unlock()
 		return "", fmt.Errorf("Service %s could not be started: %w", s.Name(), err)
 	}
-	s.state, s.addr, s.err = Running, addr, ""
+	s.state, s.addr, s.ports, s.verifiedAt, s.err = Running, addr, ports, time.Now(), ""
 	s.activity.SetTimeout(s.m.idleTimeout())
 	s.activity.Touch()
 	s.mu.Unlock()
@@ -589,29 +725,59 @@ func (s *managed) ensure(ctx context.Context) (string, error) {
 	return addr, nil
 }
 
-// probeInterval is how often a starting Service is probed.
-const probeInterval = 50 * time.Millisecond
+// probeInterval is the ceiling on how often a starting Service is probed.
+const (
+	initialProbeInterval = 10 * time.Millisecond
+	probeInterval        = 50 * time.Millisecond
+)
 
 // waitReady waits until every one of the Engine's readiness probes passes,
-// in order, with the container's Port published at addr.
-func (s *managed) waitReady(ctx context.Context, addr string) error {
+// in order, with the container's Port published at addr. Published addresses
+// resolved for other container ports are recorded in ports.
+func (s *managed) waitReady(ctx context.Context, addr string, ports map[int]string) error {
 	for _, p := range s.Engine.Ready {
+		delay := initialProbeInterval
+		probeAddr := addr
+		resolvedPort := p.Kind == engine.Command || p.Port == s.Engine.Port
+		if !resolvedPort {
+			if cached := ports[p.Port]; cached != "" {
+				probeAddr, resolvedPort = cached, true
+			}
+		}
 		for {
-			err := s.probe(ctx, addr, p)
+			var err error
+			if !resolvedPort {
+				published, running, rerr := s.m.opts.Engine.Running(ctx, s.spec.Name, p.Port)
+				switch {
+				case rerr != nil:
+					err = rerr
+				case !running || published == "":
+					err = fmt.Errorf("port %d isn't published", p.Port)
+				default:
+					probeAddr, resolvedPort = published, true
+					ports[p.Port] = published
+				}
+			}
+			if err == nil {
+				err = s.probe(ctx, probeAddr, p)
+			}
 			if err == nil {
 				break
 			}
 			select {
 			case <-ctx.Done():
 				return fmt.Errorf("it wasn't ready within %s (last check: %v)", s.m.opts.StartTimeout, err)
-			case <-time.After(probeInterval):
+			case <-time.After(delay):
+				if delay < probeInterval {
+					delay = min(delay*2, probeInterval)
+				}
 			}
 		}
 	}
 	return nil
 }
 
-// probe checks p once.
+// probe checks p once against addr (resolved for p.Port).
 func (s *managed) probe(ctx context.Context, addr string, p engine.Probe) error {
 	if p.Kind == engine.Command {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -625,16 +791,6 @@ func (s *managed) probe(ctx context.Context, addr string, p engine.Probe) error 
 				cmp.Or(strings.TrimSpace(string(out.Stderr)), strings.TrimSpace(string(out.Stdout))))
 		}
 		return nil
-	}
-	if p.Port != s.Engine.Port {
-		published, running, err := s.m.opts.Engine.Running(ctx, s.spec.Name, p.Port)
-		if err != nil {
-			return err
-		}
-		if !running || published == "" {
-			return fmt.Errorf("port %d isn't published", p.Port)
-		}
-		addr = published
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -721,7 +877,7 @@ func (s *managed) stopLocked(ctx context.Context, state string) error {
 		return fmt.Errorf("stopping Service %s: %w", s.Name(), err)
 	}
 	s.mu.Lock()
-	s.state, s.addr = state, ""
+	s.state, s.addr, s.ports, s.verifiedAt = state, "", nil, time.Time{}
 	s.mu.Unlock()
 	if wasUp {
 		s.m.log.Info("Service stopped", "service", s.Name(), "state", state)
@@ -763,9 +919,9 @@ func (s *managed) closeConns() {
 }
 
 // splice copies both ways until both directions are done, passing on each
-// half-close.
+// half-close. One direction runs on the calling goroutine to halve goroutine
+// creation per proxied TCP connection.
 func splice(client, backend net.Conn) {
-	var wg sync.WaitGroup
 	cp := func(dst, src net.Conn) {
 		io.Copy(dst, src)
 		if tc, ok := dst.(interface{ CloseWrite() error }); ok {
@@ -774,7 +930,11 @@ func splice(client, backend net.Conn) {
 			dst.Close()
 		}
 	}
-	wg.Go(func() { cp(backend, client) })
-	wg.Go(func() { cp(client, backend) })
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cp(backend, client)
+	}()
+	cp(client, backend)
+	<-done
 }

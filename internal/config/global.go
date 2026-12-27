@@ -1,11 +1,15 @@
 package config
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/netip"
 	"os"
+	"slices"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -45,20 +49,120 @@ type Global struct {
 	Warnings []string `toml:"-"`
 }
 
+type globalFileState struct {
+	exists bool
+	dir    bool
+	size   int64
+	mod    time.Time
+	ino    uint64
+	racy   bool
+	hash   [32]byte
+}
+
+type cachedGlobal struct {
+	state  globalFileState
+	global Global
+	err    error
+}
+
+var globalCache = struct {
+	sync.RWMutex
+	byPath map[string]cachedGlobal
+}{byPath: map[string]cachedGlobal{}}
+
+func statGlobal(path string) (globalFileState, bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return globalFileState{}, true
+		}
+		return globalFileState{}, false
+	}
+	var ino uint64
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		ino = uint64(st.Ino)
+	}
+	return globalFileState{
+		exists: true,
+		dir:    fi.IsDir(),
+		size:   fi.Size(),
+		mod:    fi.ModTime(),
+		ino:    ino,
+	}, true
+}
+
+func cloneGlobal(g Global) Global {
+	if g.IdleTimeout != nil {
+		v := *g.IdleTimeout
+		g.IdleTimeout = &v
+	}
+	if g.ServiceIdleTimeout != nil {
+		v := *g.ServiceIdleTimeout
+		g.ServiceIdleTimeout = &v
+	}
+	if g.BucketCopyLimit != nil {
+		v := *g.BucketCopyLimit
+		g.BucketCopyLimit = &v
+	}
+	if g.RootDomain != nil {
+		v := *g.RootDomain
+		g.RootDomain = &v
+	}
+	g.Plugins = slices.Clone(g.Plugins)
+	g.Listen = slices.Clone(g.Listen)
+	g.Warnings = slices.Clone(g.Warnings)
+	return g
+}
+
 // LoadGlobal reads the global config file at path. A missing file (or an
-// empty path) is an empty Global.
+// empty path) is an empty Global. Results are cached by file metadata so
+// repeated lookups avoid re-reading and re-parsing unchanged config.
 func LoadGlobal(path string) (Global, error) {
 	var g Global
 	if path == "" {
 		return g, nil
 	}
+	nowState, statOK := statGlobal(path)
+	if statOK {
+		globalCache.RLock()
+		cached, hit := globalCache.byPath[path]
+		globalCache.RUnlock()
+		if hit && cached.state.exists == nowState.exists && cached.state.dir == nowState.dir &&
+			cached.state.size == nowState.size && cached.state.mod.Equal(nowState.mod) &&
+			cached.state.ino == nowState.ino {
+			if !cached.state.racy {
+				return cloneGlobal(cached.global), cached.err
+			}
+			if data, err := os.ReadFile(path); err == nil && sha256.Sum256(data) == cached.state.hash {
+				return cloneGlobal(cached.global), cached.err
+			}
+		}
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		globalCache.Lock()
+		globalCache.byPath[path] = cachedGlobal{state: globalFileState{}}
+		globalCache.Unlock()
 		return g, nil
 	}
 	if err != nil {
 		return g, err
 	}
+	if statOK && nowState.exists && !nowState.dir && time.Since(nowState.mod) < 50*time.Millisecond {
+		nowState.racy = true
+		nowState.hash = sha256.Sum256(data)
+	}
+	g, err = parseGlobal(path, data)
+	if statOK {
+		globalCache.Lock()
+		globalCache.byPath[path] = cachedGlobal{state: nowState, global: cloneGlobal(g), err: err}
+		globalCache.Unlock()
+	}
+	return g, err
+}
+
+func parseGlobal(path string, data []byte) (Global, error) {
+	var g Global
 	md, err := toml.Decode(string(data), &g)
 	if err != nil {
 		return Global{}, decodeError(path, err)

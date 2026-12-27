@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -27,17 +28,32 @@ const RecentLines = 1000
 // maxLineBytes caps one line. Longer output without a newline is split.
 const maxLineBytes = 64 << 10
 
+// groupOutput holds the output buffers and per-group change notification for
+// one Worktree's Processes, so output in one Worktree never blocks or wakes
+// log followers of another.
+type groupOutput struct {
+	mu      sync.Mutex
+	procs   map[string]*output
+	changed chan struct{} // closed and replaced on every line in this group
+}
+
 // output is everything a Process has written. It outlives the Process (and
 // its restarts), so its recent lines can still be read after it stops.
-// Guarded by the Supervisor's outMu.
+// recent/next/maxSeq are guarded by the owning groupOutput's mu; file is
+// guarded by fileMu so disk I/O never holds groupOutput.mu or outMu.
 type output struct {
 	recent []Line // ring of the last RecentLines lines
 	next   int    // where the next line goes once recent is full
+	maxSeq uint64 // Seq of the most recently added line
+
+	fileMu sync.Mutex
 	file   *logFile
 }
 
 // setFile makes path the output's log file from now on.
 func (o *output) setFile(path string, opts Options) {
+	o.fileMu.Lock()
+	defer o.fileMu.Unlock()
 	if o.file != nil && o.file.path == path {
 		return
 	}
@@ -48,7 +64,20 @@ func (o *output) setFile(path string, opts Options) {
 	}
 }
 
+func (o *output) writeToFile(text string) error {
+	o.fileMu.Lock()
+	defer o.fileMu.Unlock()
+	return o.file.writeLine(text)
+}
+
+func (o *output) closeFile() {
+	o.fileMu.Lock()
+	defer o.fileMu.Unlock()
+	o.file.close()
+}
+
 func (o *output) add(l Line) {
+	o.maxSeq = l.Seq
 	if len(o.recent) < RecentLines {
 		o.recent = append(o.recent, l)
 		return
@@ -57,57 +86,108 @@ func (o *output) add(l Line) {
 	o.next = (o.next + 1) % RecentLines
 }
 
-// lines returns the kept lines, oldest first.
-func (o *output) lines() []Line {
-	return append(slices.Clone(o.recent[o.next:]), o.recent[:o.next]...)
+// appendAfter appends all kept lines with Seq > after (oldest first) to dst
+// without cloning the full ring buffer. The caller holds the group's mu.
+func (o *output) appendAfter(dst []Line, after uint64) []Line {
+	if o.maxSeq <= after || len(o.recent) == 0 {
+		return dst
+	}
+	appendSeg := func(seg []Line) {
+		if len(seg) == 0 || seg[len(seg)-1].Seq <= after {
+			return
+		}
+		if seg[0].Seq > after {
+			dst = append(dst, seg...)
+			return
+		}
+		i, _ := slices.BinarySearchFunc(seg, after+1, func(l Line, target uint64) int {
+			return cmp.Compare(l.Seq, target)
+		})
+		dst = append(dst, seg[i:]...)
+	}
+	appendSeg(o.recent[o.next:])
+	appendSeg(o.recent[:o.next])
+	return dst
+}
+
+// groupOut returns the groupOutput for group, creating it if needed.
+func (s *Supervisor) groupOut(group string) *groupOutput {
+	s.outMu.RLock()
+	g := s.outputs[group]
+	s.outMu.RUnlock()
+	if g != nil {
+		return g
+	}
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	if g = s.outputs[group]; g == nil {
+		g = &groupOutput{procs: map[string]*output{}, changed: make(chan struct{})}
+		s.outputs[group] = g
+	}
+	return g
+}
+
+// ensureOutput returns the groupOutput and output for Process name of group.
+func (s *Supervisor) ensureOutput(group, name string) (*groupOutput, *output) {
+	g := s.groupOut(group)
+	g.mu.Lock()
+	o := g.procs[name]
+	if o == nil {
+		o = &output{}
+		g.procs[name] = o
+	}
+	g.mu.Unlock()
+	return g, o
 }
 
 // OutputNames returns the names of group's Processes that have output kept,
 // sorted, whether or not they are still running.
 func (s *Supervisor) OutputNames(group string) []string {
-	s.outMu.Lock()
-	defer s.outMu.Unlock()
-	return slices.Sorted(maps.Keys(s.outputs[group]))
-}
-
-// outputOf returns the output kept for Process name of group, creating it.
-// The caller holds outMu.
-func (s *Supervisor) outputOf(group, name string) *output {
-	byName := s.outputs[group]
-	if byName == nil {
-		byName = map[string]*output{}
-		s.outputs[group] = byName
+	s.outMu.RLock()
+	g := s.outputs[group]
+	s.outMu.RUnlock()
+	if g == nil {
+		return nil
 	}
-	o := byName[name]
-	if o == nil {
-		o = &output{}
-		byName[name] = o
-	}
-	return o
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Sorted(maps.Keys(g.procs))
 }
 
 // writeLine records one line of output from Process name of group and wakes
-// everyone following output.
+// everyone following that group's output. Disk writes run under the Process's
+// own fileMu before publishing to memory, so readers see lines only once
+// persisted without disk I/O ever blocking readers or other Processes.
 func (s *Supervisor) writeLine(group, name, text string) {
-	s.outMu.Lock()
-	defer s.outMu.Unlock()
-	s.seq++
-	o := s.outputOf(group, name)
-	o.add(Line{Seq: s.seq, Time: s.clock.Now(), Process: name, Text: text})
-	if err := o.file.writeLine(text); err != nil {
+	g, o := s.ensureOutput(group, name)
+	if err := o.writeToFile(text); err != nil {
 		s.log.Warn("writing Process log file", "group", group, "process", name, "err", err)
 	}
-	close(s.outChanged)
-	s.outChanged = make(chan struct{})
+	g.mu.Lock()
+	seq := s.seq.Add(1)
+	o.add(Line{Seq: seq, Time: s.clock.Now(), Process: name, Text: text})
+	close(g.changed)
+	g.changed = make(chan struct{})
+	g.mu.Unlock()
 }
 
 // closeLogFiles closes every open log file. A later line reopens its file.
 func (s *Supervisor) closeLogFiles() {
-	s.outMu.Lock()
-	defer s.outMu.Unlock()
-	for _, byName := range s.outputs {
-		for _, o := range byName {
-			o.file.close()
+	s.outMu.RLock()
+	groups := make([]*groupOutput, 0, len(s.outputs))
+	for _, g := range s.outputs {
+		groups = append(groups, g)
+	}
+	s.outMu.RUnlock()
+	for _, g := range groups {
+		g.mu.Lock()
+		procs := make([]*output, 0, len(g.procs))
+		for _, o := range g.procs {
+			procs = append(procs, o)
+		}
+		g.mu.Unlock()
+		for _, o := range procs {
+			o.closeFile()
 		}
 	}
 }
@@ -134,22 +214,29 @@ func (s *Supervisor) copyOutput(group, name string, r io.Reader) {
 // Output returns the kept output of group's Processes written after the line
 // numbered after, oldest first. With process set, only that Process's
 // output is returned. It also returns a channel that is closed when any
-// Process next writes a line, so callers can follow output without missing
-// any.
+// Process in group next writes a line, so callers can follow output without
+// missing any.
 func (s *Supervisor) Output(group, process string, after uint64) ([]Line, <-chan struct{}) {
-	s.outMu.Lock()
-	defer s.outMu.Unlock()
+	g := s.groupOut(group)
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	var lines []Line
-	for name, o := range s.outputs[group] {
-		if process != "" && name != process {
-			continue
+	contributors := 0
+	if process != "" {
+		if o := g.procs[process]; o != nil {
+			lines = o.appendAfter(lines, after)
 		}
-		for _, l := range o.lines() {
-			if l.Seq > after {
-				lines = append(lines, l)
+	} else {
+		for _, o := range g.procs {
+			before := len(lines)
+			lines = o.appendAfter(lines, after)
+			if len(lines) > before {
+				contributors++
 			}
 		}
 	}
-	slices.SortFunc(lines, func(a, b Line) int { return cmp.Compare(a.Seq, b.Seq) })
-	return lines, s.outChanged
+	if contributors > 1 {
+		slices.SortFunc(lines, func(a, b Line) int { return cmp.Compare(a.Seq, b.Seq) })
+	}
+	return lines, g.changed
 }

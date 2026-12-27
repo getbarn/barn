@@ -56,10 +56,8 @@ func (d *Daemon) namedWorktreeDomain(p registry.Project, name string) string {
 	if name == "" {
 		return d.domainOf(p)
 	}
-	for _, w := range d.registry.Worktrees(p.Path) {
-		if w.Name == name {
-			return d.worktreeDomain(p, w)
-		}
+	if label, ok := d.registry.WorktreeLabel(p.Path, name); ok {
+		return label + "." + d.domainOf(p)
 	}
 	return ""
 }

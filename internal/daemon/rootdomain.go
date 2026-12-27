@@ -136,12 +136,12 @@ func (d *Daemon) applyRootDomain(ctx context.Context, from string) rootDomainCha
 	if applied, _ := d.registry.RootDomain(); applied == root {
 		return change
 	}
-	d.servedMu.Lock()
+	d.servedMu.RLock()
 	worktrees := make([]*served, 0, len(d.served))
 	for _, s := range d.served {
 		worktrees = append(worktrees, s)
 	}
-	d.servedMu.Unlock()
+	d.servedMu.RUnlock()
 	slices.SortFunc(worktrees, func(a, b *served) int { return strings.Compare(a.dir, b.dir) })
 	for _, s := range worktrees {
 		p, ok := d.servedProject(s)

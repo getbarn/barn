@@ -29,6 +29,7 @@ func (h *Host) Remove(name string) (Plugin, error) {
 	}
 	delete(h.plugins, name)
 	h.runtime.forget(name)
+	h.rebuildSnapshotLocked()
 	if err := os.RemoveAll(tmp); err != nil {
 		h.opts.Log.Warn("deleting a removed Plugin's files", "plugin", name, "dir", tmp, "err", err)
 	}

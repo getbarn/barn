@@ -99,12 +99,14 @@ type Preparer struct {
 	close context.CancelFunc
 	jobs  sync.WaitGroup
 
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	statuses map[string]Status
 	running  map[string]*job
 	changed  chan struct{} // closed and replaced on every change
 	closed   bool
 	onReady  func(dir string)
+
+	saveMu sync.Mutex // serialises disk writes outside mu
 }
 
 type job struct {
@@ -153,8 +155,8 @@ type file struct {
 
 // Status returns the setup state of the Worktree at dir.
 func (p *Preparer) Status(dir string) Status {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if st, ok := p.statuses[dir]; ok {
 		return st
 	}
@@ -233,8 +235,8 @@ func (p *Preparer) startLocked(dir string, plan Plan) *job {
 // recorded it.
 func (p *Preparer) finish(ctx context.Context, dir string, j *job, st Status) bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.running[dir] != j {
+		p.mu.Unlock()
 		return false // forgotten meanwhile
 	}
 	delete(p.running, dir)
@@ -242,10 +244,12 @@ func (p *Preparer) finish(ctx context.Context, dir string, j *job, st Status) bo
 		// Stopped, not failed: it starts again next time.
 		delete(p.statuses, dir)
 		p.notifyLocked()
+		p.mu.Unlock()
 		return false
 	}
 	p.setLocked(dir, st)
-	p.saveLocked()
+	p.mu.Unlock()
+	p.save()
 	return true
 }
 
@@ -261,14 +265,15 @@ func (p *Preparer) OnReady(f func(dir string)) {
 // It does nothing unless the setup is Ready or Failed.
 func (p *Preparer) AddWarning(dir, warning string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	st, ok := p.statuses[dir]
 	if !ok || !st.Done() {
+		p.mu.Unlock()
 		return
 	}
 	st.Warnings = append(slices.Clone(st.Warnings), warning)
 	p.setLocked(dir, st)
-	p.saveLocked()
+	p.mu.Unlock()
+	p.save()
 }
 
 // run runs the plan's steps in order and returns the outcome.
@@ -332,14 +337,14 @@ func (w *warnings) list() []string {
 // forgotten, or ErrClosed once the Preparer closes. A Worktree whose setup
 // hasn't begun is waited for until it begins and ends.
 func (p *Preparer) Wait(ctx context.Context, dir string) (Status, error) {
-	p.mu.Lock()
+	p.mu.RLock()
 	_, known := p.statuses[dir]
-	p.mu.Unlock()
+	p.mu.RUnlock()
 	for {
-		p.mu.Lock()
+		p.mu.RLock()
 		st, ok := p.statuses[dir]
 		changed, closed := p.changed, p.closed
-		p.mu.Unlock()
+		p.mu.RUnlock()
 		switch {
 		case ok && st.Done():
 			return st, nil
@@ -367,9 +372,11 @@ func (p *Preparer) Forget(dir string) {
 	delete(p.statuses, dir)
 	if had {
 		p.notifyLocked()
-		p.saveLocked()
 	}
 	p.mu.Unlock()
+	if had {
+		p.save()
+	}
 	if j != nil {
 		j.cancel()
 		<-j.done
@@ -422,15 +429,19 @@ func (p *Preparer) notifyLocked() {
 	p.changed = make(chan struct{})
 }
 
-// saveLocked writes the finished setups to disk (atomically), logging
-// failures: the states in memory stay right either way.
-func (p *Preparer) saveLocked() {
-	f := file{Version: 1, Worktrees: map[string]Status{}}
+// save writes the finished setups to disk (atomically), serialised under
+// saveMu without holding mu across disk I/O.
+func (p *Preparer) save() {
+	p.saveMu.Lock()
+	defer p.saveMu.Unlock()
+	p.mu.RLock()
+	f := file{Version: 1, Worktrees: make(map[string]Status, len(p.statuses))}
 	for dir, st := range p.statuses {
 		if st.Done() {
 			f.Worktrees[dir] = st
 		}
 	}
+	p.mu.RUnlock()
 	if err := writeFile(p.path, f); err != nil {
 		p.log.Error("recording setup states", "err", err)
 	}

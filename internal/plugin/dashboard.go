@@ -177,14 +177,9 @@ func (d Dashboard) In(scope string, vars map[string]string) Dashboard {
 
 // Showing are the installed Plugins that declare Dashboard items, by name.
 func (h *Host) Showing() []Plugin {
-	var out []Plugin
-	for _, p := range h.List() {
-		d := p.Dashboard
-		if len(d.Links)+len(d.Badges)+len(d.Actions) > 0 {
-			out = append(out, p)
-		}
-	}
-	return out
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return slices.Clone(h.snap.showing)
 }
 
 // ShowsOn reports whether p's project and worktree items show on a Project

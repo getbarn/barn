@@ -37,17 +37,7 @@ func (d *Daemon) domainService(label string) (e *engine.Manifest, port int, serv
 	if !ok {
 		return nil, 0, ""
 	}
-	for _, st := range d.services.List() {
-		if st.Engine.Name != e.Name {
-			continue
-		}
-		if service == "" || st.Version == e.DefaultVersion {
-			service = st.Name()
-		}
-		if st.Version == e.DefaultVersion {
-			break
-		}
-	}
+	service, _ = d.services.LookupByEngine(e.Name, e.DefaultVersion)
 	return e, sd.Port, service
 }
 

@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -73,11 +74,10 @@ type Supervisor struct {
 	// may use it after unlocking mu.
 	groups map[string]map[string]*Process
 
-	outMu      sync.Mutex
-	seq        uint64                        // number of the last line written
-	outputs    map[string]map[string]*output // group → Process name → its output
-	outChanged chan struct{}                 // closed and replaced on every line
-	readers    sync.WaitGroup                // goroutines copying Process output
+	outMu   sync.RWMutex
+	seq     atomic.Uint64           // number of the last line written
+	outputs map[string]*groupOutput // group → its Processes' outputs & notifier
+	readers sync.WaitGroup          // goroutines copying Process output
 }
 
 // Options tune a Supervisor. The zero value is the defaults.
@@ -135,12 +135,11 @@ func New(log *slog.Logger, opts Options) *Supervisor {
 		opts.LogBackups = DefaultLogBackups
 	}
 	return &Supervisor{
-		log:        log,
-		clock:      opts.Clock,
-		opts:       opts,
-		groups:     map[string]map[string]*Process{},
-		outputs:    map[string]map[string]*output{},
-		outChanged: make(chan struct{}),
+		log:     log,
+		clock:   opts.Clock,
+		opts:    opts,
+		groups:  map[string]map[string]*Process{},
+		outputs: map[string]*groupOutput{},
 	}
 }
 
@@ -308,17 +307,24 @@ type Process struct {
 // run is one start of a Process's command.
 type run struct {
 	port int
+	addr string
 	cmd  *exec.Cmd
 
 	exited  chan struct{} // closed once it has exited and its output is read
 	exitErr error         // why it exited; read only after exited is closed
+
+	readyCh chan struct{} // closed once the run listens on port and accepts TCP connections
+
+	probeMu     sync.Mutex
+	waiters     int
+	probeGen    uint64
+	probeCancel context.CancelFunc
 }
 
 func (s *Supervisor) start(group string, spec Spec) (*Process, error) {
 	p := &Process{s: s, group: group, spec: spec, log: s.log.With("group", group, "process", spec.Name)}
-	s.outMu.Lock()
-	s.outputOf(group, spec.Name).setFile(spec.LogFile, s.opts)
-	s.outMu.Unlock()
+	_, o := s.ensureOutput(group, spec.Name)
+	o.setFile(spec.LogFile, s.opts)
 	for _, note := range spec.Notes {
 		s.writeLine(group, spec.Name, "barn: "+note)
 	}
@@ -371,7 +377,11 @@ func (p *Process) startRun() error {
 		releasePort(port)
 		return fmt.Errorf("starting Process %q: %w", spec.Name, err)
 	}
-	r := &run{port: port, cmd: cmd, exited: make(chan struct{})}
+	var addr string
+	if port != 0 {
+		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	}
+	r := &run{port: port, addr: addr, cmd: cmd, exited: make(chan struct{}), readyCh: make(chan struct{})}
 	outputRead := make(chan struct{})
 	p.s.readers.Go(func() {
 		defer close(outputRead)
@@ -496,23 +506,135 @@ func (p *Process) Command() string {
 	return p.command
 }
 
+// ReadyAddr returns the loopback address of the Process's current run if it
+// is running, already verified ready, and hasn't exited. This is the zero-
+// allocation fast path for requests to an already-started Process.
+func (p *Process) ReadyAddr() (string, bool) {
+	p.mu.Lock()
+	r, state := p.run, p.state
+	p.mu.Unlock()
+	if state != StateRunning || r == nil {
+		return "", false
+	}
+	select {
+	case <-r.readyCh:
+		select {
+		case <-r.exited:
+			return "", false
+		default:
+			return r.addr, true
+		}
+	default:
+		return "", false
+	}
+}
+
 // WaitUp waits until the Process accepts TCP connections on its port: it
 // (or something it started) listens on the port and a connection to it
 // succeeds (see listening for why both). It fails if the Process exits
 // first, isn't running, or ctx is done.
 func (p *Process) WaitUp(ctx context.Context) error {
-	var dialer net.Dialer
-	for {
-		p.mu.Lock()
-		r, state := p.run, p.state
-		p.mu.Unlock()
-		switch {
-		case state == StateFailed:
-			return fmt.Errorf("Process %q has failed: it crashed %d times within %g minutes; see its output with `barn logs %s`",
-				p.spec.Name, MaxCrashes, CrashWindow.Minutes(), p.spec.Name)
-		case r == nil:
-			return fmt.Errorf("Process %q is %s", p.spec.Name, state)
+	_, err := p.WaitAddr(ctx)
+	return err
+}
+
+// WaitAddr waits until the Process accepts TCP connections on its port (see
+// WaitUp) and returns the loopback address of the ready run. Once a run has
+// accepted connections, subsequent calls return its address immediately
+// without re-scanning /proc or opening a probe connection.
+func (p *Process) WaitAddr(ctx context.Context) (string, error) {
+	p.mu.Lock()
+	r, state := p.run, p.state
+	p.mu.Unlock()
+	switch {
+	case state == StateFailed:
+		return "", fmt.Errorf("Process %q has failed: it crashed %d times within %g minutes; see its output with `barn logs %s`",
+			p.spec.Name, MaxCrashes, CrashWindow.Minutes(), p.spec.Name)
+	case r == nil:
+		return "", fmt.Errorf("Process %q is %s", p.spec.Name, state)
+	}
+	// Fast path: this run was already verified listening and hasn't exited.
+	select {
+	case <-r.readyCh:
+		select {
+		case <-r.exited:
+			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+				p.spec.Name, r.port, r.exitErr)
+		default:
+			return r.addr, nil
 		}
+	default:
+	}
+
+	p.beginProbe(r)
+	defer p.endProbe(r)
+
+	select {
+	case <-r.readyCh:
+		select {
+		case <-r.exited:
+			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+				p.spec.Name, r.port, r.exitErr)
+		default:
+			return r.addr, nil
+		}
+	case <-r.exited:
+		return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+			p.spec.Name, r.port, r.exitErr)
+	case <-ctx.Done():
+		return "", fmt.Errorf("Process %q did not accept connections on port %d: %w",
+			p.spec.Name, r.port, context.Cause(ctx))
+	}
+}
+
+// beginProbe ensures a single readiness prober goroutine is active for r
+// while at least one WaitAddr caller is waiting.
+func (p *Process) beginProbe(r *run) {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	r.waiters++
+	select {
+	case <-r.readyCh:
+		return
+	default:
+	}
+	if r.probeCancel != nil {
+		return
+	}
+	probeCtx, cancel := context.WithCancel(context.Background())
+	r.probeGen++
+	gen := r.probeGen
+	r.probeCancel = cancel
+	go p.probeReady(probeCtx, r, gen)
+}
+
+// endProbe decrements the waiter count for r and cancels its prober if no
+// caller is waiting any more.
+func (p *Process) endProbe(r *run) {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	r.waiters--
+	if r.waiters == 0 && r.probeCancel != nil {
+		r.probeCancel()
+		r.probeCancel = nil
+	}
+}
+
+// probeReady polls until r's process group listens on r.port and accepts a
+// TCP connection, closing r.readyCh once it does.
+func (p *Process) probeReady(ctx context.Context, r *run, gen uint64) {
+	defer func() {
+		r.probeMu.Lock()
+		if r.probeGen == gen && r.probeCancel != nil {
+			r.probeCancel()
+			r.probeCancel = nil
+		}
+		r.probeMu.Unlock()
+	}()
+	var dialer net.Dialer
+	delay := 5 * time.Millisecond
+	const maxDelay = 25 * time.Millisecond
+	for {
 		// The command leads its own process group (Setpgid).
 		ok, err := listening(r.port, r.cmd.Process.Pid)
 		if err != nil {
@@ -521,20 +643,30 @@ func (p *Process) WaitUp(ctx context.Context) error {
 			ok = true
 		}
 		if ok {
-			addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(r.port))
-			if conn, err := dialer.DialContext(ctx, "tcp", addr); err == nil {
+			dctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+			conn, err := dialer.DialContext(dctx, "tcp", r.addr)
+			cancel()
+			if err == nil {
 				conn.Close()
-				return nil
+				r.probeMu.Lock()
+				select {
+				case <-r.readyCh:
+				default:
+					close(r.readyCh)
+				}
+				r.probeMu.Unlock()
+				return
 			}
 		}
 		select {
 		case <-r.exited:
-			return fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
-				p.spec.Name, r.port, r.exitErr)
+			return
 		case <-ctx.Done():
-			return fmt.Errorf("Process %q did not accept connections on port %d: %w",
-				p.spec.Name, r.port, context.Cause(ctx))
-		case <-time.After(25 * time.Millisecond):
+			return
+		case <-time.After(delay):
+			if delay < maxDelay {
+				delay = min(delay*2, maxDelay)
+			}
 		}
 	}
 }

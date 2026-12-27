@@ -29,7 +29,7 @@ func listening(port, pgid int) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		listenersIn(string(data), port, inodes)
+		listenersIn(data, port, inodes)
 	}
 	if len(inodes) == 0 {
 		return false, nil
@@ -38,17 +38,57 @@ func listening(port, pgid int) (bool, error) {
 	if holdsSocket(pgid, inodes) {
 		return true, nil
 	}
+	// Walk the process tree under pgid via /proc/<pid>/task/*/children first:
+	// commands run under `sh -c` without `exec` listen in a child or grandchild,
+	// so checking descendants avoids scanning every process in /proc.
+	visited := map[int]bool{pgid: true}
+	queue := childPIDs(pgid)
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		if visited[pid] {
+			continue
+		}
+		visited[pid] = true
+		if processGroup(pid) == pgid && holdsSocket(pid, inodes) {
+			return true, nil
+		}
+		queue = append(queue, childPIDs(pid)...)
+	}
+	// Fallback for reparented grandchildren that kept pgid.
 	procs, err := os.ReadDir("/proc")
 	if err != nil {
 		return false, err
 	}
 	for _, e := range procs {
 		pid, err := strconv.Atoi(e.Name())
-		if err == nil && pid != pgid && processGroup(pid) == pgid && holdsSocket(pid, inodes) {
+		if err == nil && !visited[pid] && processGroup(pid) == pgid && holdsSocket(pid, inodes) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// childPIDs returns the direct child PIDs of pid from /proc/<pid>/task/*/children.
+func childPIDs(pid int) []int {
+	taskDir := "/proc/" + strconv.Itoa(pid) + "/task"
+	tasks, err := os.ReadDir(taskDir)
+	if err != nil {
+		return nil
+	}
+	var children []int
+	for _, t := range tasks {
+		data, err := os.ReadFile(taskDir + "/" + t.Name() + "/children")
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		for field := range bytes.FieldsSeq(data) {
+			if cpid, err := strconv.Atoi(string(field)); err == nil {
+				children = append(children, cpid)
+			}
+		}
+	}
+	return children
 }
 
 // loopbackReachable are the local addresses, as /proc/net/tcp{,6} print them
@@ -62,22 +102,25 @@ var loopbackReachable = map[string]bool{
 }
 
 // tcpListen is the LISTEN state in /proc/net/tcp{,6}.
-const tcpListen = "0A"
+var tcpListen = []byte("0A")
 
 // listenersIn adds to inodes the socket inode of every listener in a
 // /proc/net/tcp{,6} table on port at an address loopbackReachable.
-func listenersIn(table string, port int, inodes map[string]bool) {
-	wantPort := fmt.Sprintf("%04X", port)
-	for line := range strings.Lines(table) {
-		// sl local_address rem_address st tx_queue:rx_queue tr:tm->when
-		// retrnsmt uid timeout inode ...
-		f := strings.Fields(line)
-		if len(f) < 10 || f[3] != tcpListen {
+func listenersIn(table []byte, port int, inodes map[string]bool) {
+	wantPort := fmt.Appendf(nil, ":%04X", port)
+	for line := range bytes.SplitSeq(table, []byte{'\n'}) {
+		if !bytes.Contains(line, wantPort) {
 			continue
 		}
-		addr, p, ok := strings.Cut(f[1], ":")
-		if ok && p == wantPort && loopbackReachable[addr] {
-			inodes[f[9]] = true
+		// sl local_address rem_address st tx_queue:rx_queue tr:tm->when
+		// retrnsmt uid timeout inode ...
+		f := bytes.Fields(line)
+		if len(f) < 10 || !bytes.Equal(f[3], tcpListen) {
+			continue
+		}
+		addr, p, ok := bytes.Cut(f[1], []byte{':'})
+		if ok && bytes.Equal(p, wantPort[1:]) && loopbackReachable[string(addr)] {
+			inodes[string(f[9])] = true
 		}
 	}
 }

@@ -57,8 +57,8 @@ func (m Manifest) HasCommand(name string) bool {
 
 // Plugin returns the installed Plugin called name.
 func (h *Host) Plugin(name string) (Plugin, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	p, ok := h.plugins[name]
 	return p, ok
 }

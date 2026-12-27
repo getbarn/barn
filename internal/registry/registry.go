@@ -42,8 +42,88 @@ var (
 type Registry struct {
 	path string
 
-	mu    sync.Mutex
+	mu    sync.RWMutex
 	state state
+	idx   registryIndex
+}
+
+type projectWorktreeKey struct {
+	project  string
+	worktree string
+}
+
+type aliasHostKey struct {
+	projectLabel string
+	aliasName    string
+}
+
+type aliasEntry struct {
+	project Project
+	alias   Alias
+}
+
+// registryIndex caches sorted slices and O(1) lookup maps derived from state.
+// Rebuilt whenever state changes under mu.Lock.
+type registryIndex struct {
+	projectsByPath     map[string]Project
+	sortedProjects     []Project
+	worktreesByProject map[string][]Worktree
+	worktreeLabels     map[projectWorktreeKey]string
+	aliasesByProject   map[string][]Alias
+	newestAlias        map[projectWorktreeKey]Alias
+	aliasByHost        map[aliasHostKey]aliasEntry
+	sortedServices     []Service
+	sortedOrphans      []Orphan
+}
+
+func (r *Registry) rebuildIndexLocked() {
+	idx := registryIndex{
+		projectsByPath:     make(map[string]Project, len(r.state.Projects)),
+		sortedProjects:     slices.Clone(r.state.Projects),
+		worktreesByProject: map[string][]Worktree{},
+		worktreeLabels:     make(map[projectWorktreeKey]string, len(r.state.Worktrees)),
+		aliasesByProject:   map[string][]Alias{},
+		newestAlias:        map[projectWorktreeKey]Alias{},
+		aliasByHost:        make(map[aliasHostKey]aliasEntry, len(r.state.Aliases)),
+		sortedServices:     slices.Clone(r.state.Services),
+		sortedOrphans:      slices.Clone(r.state.Orphans),
+	}
+	slices.SortFunc(idx.sortedProjects, func(a, b Project) int { return strings.Compare(a.Name, b.Name) })
+	projectLabel := make(map[string]string, len(r.state.Projects))
+	for _, p := range r.state.Projects {
+		idx.projectsByPath[p.Path] = p
+		projectLabel[p.Path] = naming.DomainLabel(p.Name)
+	}
+	for _, w := range r.state.Worktrees {
+		idx.worktreesByProject[w.Project] = append(idx.worktreesByProject[w.Project], w)
+		idx.worktreeLabels[projectWorktreeKey{w.Project, w.Name}] = w.Label
+	}
+	for proj, list := range idx.worktreesByProject {
+		slices.SortFunc(list, func(a, b Worktree) int { return strings.Compare(a.Name, b.Name) })
+		idx.worktreesByProject[proj] = list
+	}
+	for _, a := range r.state.Aliases {
+		idx.aliasesByProject[a.Project] = append(idx.aliasesByProject[a.Project], a)
+		// Aliases are stored oldest-to-newest, so overwriting keeps the newest.
+		idx.newestAlias[projectWorktreeKey{a.Project, a.Worktree}] = a
+		if p, ok := idx.projectsByPath[a.Project]; ok {
+			idx.aliasByHost[aliasHostKey{projectLabel[a.Project], a.Name}] = aliasEntry{project: p, alias: a}
+		}
+	}
+	for proj, list := range idx.aliasesByProject {
+		slices.SortFunc(list, func(a, b Alias) int { return strings.Compare(a.Name, b.Name) })
+		idx.aliasesByProject[proj] = list
+	}
+	slices.SortFunc(idx.sortedServices, func(a, b Service) int {
+		return strings.Compare(a.Name(), b.Name())
+	})
+	slices.SortStableFunc(idx.sortedOrphans, func(a, b Orphan) int {
+		if c := a.Since.Compare(b.Since); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	r.idx = idx
 }
 
 // state is the on-disk format. Version lets later tickets migrate it.
@@ -74,6 +154,7 @@ func Open(path string) (*Registry, error) {
 	r := &Registry{path: path, state: state{Version: currentVersion}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
+		r.rebuildIndexLocked()
 		return r, nil
 	}
 	if err != nil {
@@ -88,28 +169,23 @@ func Open(path string) (*Registry, error) {
 	// Version: an older Barn run on the file again could record such a
 	// port again without changing Version back.
 	r.state.Services = slices.DeleteFunc(r.state.Services, func(s Service) bool { return s.Port > engine.MaxPort })
+	r.rebuildIndexLocked()
 	return r, nil
 }
 
 // Projects returns every Project, sorted by name.
 func (r *Registry) Projects() []Project {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := slices.Clone(r.state.Projects)
-	slices.SortFunc(out, func(a, b Project) int { return strings.Compare(a.Name, b.Name) })
-	return out
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.idx.sortedProjects)
 }
 
 // ProjectAt returns the Project whose main Worktree is at path.
 func (r *Registry) ProjectAt(path string) (Project, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, p := range r.state.Projects {
-		if p.Path == path {
-			return p, true
-		}
-	}
-	return Project{}, false
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	p, ok := r.idx.projectsByPath[path]
+	return p, ok
 }
 
 // AddProject records a newly Linked Project and persists the change. It
@@ -132,6 +208,7 @@ func (r *Registry) AddProject(p Project) error {
 		return err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return nil
 }
 
@@ -155,6 +232,7 @@ func (r *Registry) RemoveProject(path string) (bool, error) {
 		return false, err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return true, nil
 }
 
@@ -193,8 +271,8 @@ func (r *Registry) RecordDeclaredBuckets(path string, names []string) error {
 // RootDomain is the Root Domain Env Patches were last applied with
 // (RecordRootDomain), and the one before it ("" if none).
 func (r *Registry) RootDomain() (current, previous string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return cmp.Or(r.state.RootDomain, rootdomain.Default), r.state.PreviousRootDomain
 }
 
@@ -220,8 +298,8 @@ func (r *Registry) RecordRootDomain(root string) error {
 // DeclaredBuckets are the names of the Buckets the config of the Project at
 // path has declared (RecordDeclaredBuckets), sorted.
 func (r *Registry) DeclaredBuckets(path string) []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return slices.Clone(r.state.DeclaredBuckets[path])
 }
 
@@ -248,16 +326,18 @@ type Found struct {
 // Worktrees returns the linked Worktrees of the Project at project, sorted
 // by name.
 func (r *Registry) Worktrees(project string) []Worktree {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []Worktree
-	for _, w := range r.state.Worktrees {
-		if w.Project == project {
-			out = append(out, w)
-		}
-	}
-	slices.SortFunc(out, func(a, b Worktree) int { return strings.Compare(a.Name, b.Name) })
-	return out
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.idx.worktreesByProject[project])
+}
+
+// WorktreeLabel returns the Domain label of the linked Worktree called name
+// of the Project at project.
+func (r *Registry) WorktreeLabel(project, name string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	label, ok := r.idx.worktreeLabels[projectWorktreeKey{project, name}]
+	return label, ok
 }
 
 // WorktreeChanges is how a Project's linked Worktrees change to match what
@@ -375,6 +455,7 @@ func (r *Registry) ApplyWorktrees(c WorktreeChanges) error {
 		return err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return nil
 }
 
@@ -411,16 +492,9 @@ func (e *AliasTakenError) Error() string {
 
 // Aliases returns the Aliases of the Project at project, sorted by name.
 func (r *Registry) Aliases(project string) []Alias {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []Alias
-	for _, a := range r.state.Aliases {
-		if a.Project == project {
-			out = append(out, a)
-		}
-	}
-	slices.SortFunc(out, func(a, b Alias) int { return strings.Compare(a.Name, b.Name) })
-	return out
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.idx.aliasesByProject[project])
 }
 
 // NewestAlias returns the Alias most recently added to the Project's
@@ -428,14 +502,18 @@ func (r *Registry) Aliases(project string) []Alias {
 // Aliases are stored in the order they were added, which is what makes the
 // newest one the Worktree's Primary Domain.
 func (r *Registry) NewestAlias(project, worktree string) (Alias, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, a := range slices.Backward(r.state.Aliases) {
-		if a.Project == project && a.Worktree == worktree {
-			return a, true
-		}
-	}
-	return Alias{}, false
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	a, ok := r.idx.newestAlias[projectWorktreeKey{project, worktree}]
+	return a, ok
+}
+
+// LookupAlias returns the Project and Alias for the host <aliasName>.<projectLabel>.
+func (r *Registry) LookupAlias(projectLabel, aliasName string) (Project, Alias, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.idx.aliasByHost[aliasHostKey{projectLabel, aliasName}]
+	return e.project, e.alias, ok
 }
 
 // AddAlias records a and persists it. It returns an *AliasTakenError if the
@@ -463,6 +541,7 @@ func (r *Registry) AddAlias(a Alias) error {
 		return err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return nil
 }
 
@@ -481,6 +560,7 @@ func (r *Registry) RemoveAlias(a Alias) error {
 		return err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return nil
 }
 
@@ -498,20 +578,16 @@ var ErrNoServicePort = errors.New("no free port for the Service")
 // Services returns every Service that has a port, sorted by engine and
 // version.
 func (r *Registry) Services() []Service {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := slices.Clone(r.state.Services)
-	slices.SortFunc(out, func(a, b Service) int {
-		return strings.Compare(a.Name(), b.Name())
-	})
-	return out
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.idx.sortedServices)
 }
 
 // PlanService returns the Service with the port it has, or else the first of
 // candidates no other Service has. It changes nothing.
 func (r *Registry) PlanService(ref service.Ref, candidates []int) (Service, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	svc, _, err := r.planServiceLocked(ref, candidates)
 	return svc, err
 }
@@ -530,6 +606,7 @@ func (r *Registry) AddService(ref service.Ref, candidates []int) (Service, error
 		return Service{}, err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return svc, nil
 }
 
@@ -577,16 +654,9 @@ func (o Orphan) Same(other Orphan) bool {
 
 // Orphans returns every Orphan, oldest first.
 func (r *Registry) Orphans() []Orphan {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := slices.Clone(r.state.Orphans)
-	slices.SortStableFunc(out, func(a, b Orphan) int {
-		if c := a.Since.Compare(b.Since); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
-	return out
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.idx.sortedOrphans)
 }
 
 // AddOrphans records orphans and persists them. A database that is already
@@ -608,6 +678,7 @@ func (r *Registry) AddOrphans(orphans []Orphan) error {
 		return err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return nil
 }
 
@@ -633,6 +704,7 @@ func (r *Registry) RemoveOrphans(orphans []Orphan) ([]Orphan, error) {
 		return nil, err
 	}
 	r.state = next
+	r.rebuildIndexLocked()
 	return removed, nil
 }
 

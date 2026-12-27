@@ -44,6 +44,9 @@ type Input struct {
 	// If set, they are checked against the Project's declared constraints
 	// into Resolved.RuntimeWarnings; nil skips the check.
 	Runtimes []runtimes.Runtime
+	// Scanner, if set, evaluates detection rules for Dir and lets the caller
+	// record which files detection inspected. If nil, Resolve creates one.
+	Scanner *detect.Scanner
 }
 
 // Recipe is a stack definition: how to recognise a kind of Project and what
@@ -437,11 +440,15 @@ func Resolve(in Input) (Resolved, error) {
 			return Resolved{}, err
 		}
 	}
+	scanner := in.Scanner
+	if scanner == nil {
+		scanner = detect.NewScanner(in.Dir, nil)
+	}
 	var res Resolved
 	var layers []config.Layer // the Recipe's, then the Integrations', then in.Layers
 	var answer Result         // the detected Recipe's
 	for _, r := range in.Recipes {
-		matched, ok := r.Detection().Match(in.Dir)
+		matched, ok := scanner.Match(r.Detection())
 		if !ok {
 			continue
 		}
@@ -454,7 +461,7 @@ func Resolve(in Input) (Resolved, error) {
 		break
 	}
 	recipeLayers := len(layers)
-	integrations, names, rules, err := detectIntegrations(in.Dir, in.Integrations)
+	integrations, names, rules, err := detectIntegrations(in.Dir, scanner, in.Integrations)
 	if err != nil {
 		return Resolved{}, err
 	}

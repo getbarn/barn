@@ -35,8 +35,9 @@ const DefaultIdleTimeout = 15 * time.Minute
 // nothing runs until the first request for the Domain starts them.
 type served struct {
 	worktreeRef
-	project string
-	group   string // the Supervisor group running the Worktree's Processes
+	project     string
+	projectPath string
+	group       string // the Supervisor group running the Worktree's Processes
 
 	// ctx is cancelled when the Domain stops being served, which ends a
 	// start in progress.
@@ -134,7 +135,7 @@ func (d *Daemon) serveProject(p registry.Project) {
 // starts its always Processes once it is Ready. Its lazy Processes start on
 // the first request for the Domain.
 func (d *Daemon) serveWorktree(p registry.Project, w worktreeRef) {
-	s := &served{worktreeRef: w, project: p.Name, group: w.dir}
+	s := &served{worktreeRef: w, project: p.Name, projectPath: p.Path, group: w.dir}
 	s.pluginsGen.Store(d.pluginsGen.Load())
 	s.ctx, s.cancel = context.WithCancel(d.stopping)
 	s.activity = activity.New(d.cfg.Clock, DefaultIdleTimeout, func() { d.goIdle(s) })
@@ -164,6 +165,22 @@ func (d *Daemon) startAlways(s *served) {
 		defer s.lifecycle.Unlock()
 		if s.ctx.Err() != nil {
 			return // stopWorktree
+		}
+		resolved, err := d.plugins.ResolveDir(s.dir)
+		if err != nil {
+			d.log.Error("starting always Processes", "project", s.project, "dir", s.dir, "err", err)
+			return
+		}
+		hasAlways := false
+		for _, proc := range resolved.Processes {
+			if proc.StartMode == recipe.Always {
+				hasAlways = true
+				break
+			}
+		}
+		if !hasAlways {
+			releaseAlwaysServices(s)
+			return
 		}
 		cfg, err := d.resolveWorktree(s.ctx, s.dir)
 		if err != nil {
@@ -550,9 +567,13 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		s.mu.Unlock()
 		return r.Upstream(ctx, domain, waitForPreparation)
 	}
+	if addr, ok := proc.ReadyAddr(); ok {
+		return addr, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, StartTimeout)
 	defer cancel()
-	if err := proc.WaitUp(ctx); err != nil {
+	addr, err := proc.WaitAddr(ctx)
+	if err != nil {
 		if ctx.Err() != nil {
 			return "", err
 		}
@@ -560,7 +581,7 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		return "", &proxy.StartError{Process: process, Command: proc.Command(),
 			Output: d.lastOutput(s.group, process), Crashed: true, Err: err}
 	}
-	return proc.Addr(), nil
+	return addr, nil
 }
 
 // StaticDir is the static directory of the Process requests for domain go
@@ -600,9 +621,9 @@ var _ proxy.StaticRouter = router{}
 
 // worktreeState is the state of the Worktree at dir.
 func (d *Daemon) worktreeState(dir string) string {
-	d.servedMu.Lock()
+	d.servedMu.RLock()
 	s, ok := d.served[dir]
-	d.servedMu.Unlock()
+	d.servedMu.RUnlock()
 	if !ok {
 		return ""
 	}
@@ -640,16 +661,35 @@ func (d *Daemon) route(host string) (s *served, process string, ok bool) {
 // servedAt finds the Worktree whose Domain, or one of whose Aliases, is
 // domain.
 func (d *Daemon) servedAt(domain string) (*served, bool) {
-	if target, ok := d.aliasTarget(domain); ok {
-		domain = target
-	}
 	host, ok := strings.CutSuffix(domain, "."+d.rootDomain())
 	if !ok {
 		return nil, false
 	}
-	d.servedMu.Lock()
-	defer d.servedMu.Unlock()
+	d.servedMu.RLock()
 	s, ok := d.servedHosts[host]
+	d.servedMu.RUnlock()
+	if ok {
+		return s, true
+	}
+	aliasName, projectLabel, found := strings.Cut(host, ".")
+	if !found {
+		return nil, false
+	}
+	p, a, ok := d.registry.LookupAlias(projectLabel, aliasName)
+	if !ok {
+		return nil, false
+	}
+	targetHost := projectLabel
+	if a.Worktree != "" {
+		label, ok := d.registry.WorktreeLabel(p.Path, a.Worktree)
+		if !ok {
+			return nil, false
+		}
+		targetHost = label + "." + projectLabel
+	}
+	d.servedMu.RLock()
+	s, ok = d.servedHosts[targetHost]
+	d.servedMu.RUnlock()
 	return s, ok
 }
 

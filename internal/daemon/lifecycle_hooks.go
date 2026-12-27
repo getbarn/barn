@@ -64,14 +64,9 @@ func (d *Daemon) processEvent(ev supervisor.Event) {
 // servedGroup is the served Worktree whose Processes run in the Supervisor
 // group, or nil.
 func (d *Daemon) servedGroup(group string) *served {
-	d.servedMu.Lock()
-	defer d.servedMu.Unlock()
-	for _, s := range d.served {
-		if s.group == group {
-			return s
-		}
-	}
-	return nil
+	d.servedMu.RLock()
+	defer d.servedMu.RUnlock()
+	return d.served[group]
 }
 
 // servedHooks fires the hooks of event for the served Worktree s, unless

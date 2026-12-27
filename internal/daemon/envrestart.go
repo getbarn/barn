@@ -62,8 +62,8 @@ func (d *Daemon) restartRunning(s *served, why string) {
 
 // servedWorktree is the served Worktree at dir, or nil.
 func (d *Daemon) servedWorktree(dir string) *served {
-	d.servedMu.Lock()
-	defer d.servedMu.Unlock()
+	d.servedMu.RLock()
+	defer d.servedMu.RUnlock()
 	return d.served[dir]
 }
 

@@ -28,7 +28,7 @@ type Integration interface {
 // detectIntegrations are the layers of the Integrations that detect the
 // Project in dir, sorted by name so that they apply in a stable order, with
 // their names and, by name, the rule the Project matched.
-func detectIntegrations(dir string, integrations []Integration) ([]config.Layer, []string, map[string]string, error) {
+func detectIntegrations(dir string, scanner *detect.Scanner, integrations []Integration) ([]config.Layer, []string, map[string]string, error) {
 	detected := slices.SortedFunc(slices.Values(integrations), func(a, b Integration) int {
 		return cmp.Compare(a.Name(), b.Name())
 	})
@@ -36,7 +36,7 @@ func detectIntegrations(dir string, integrations []Integration) ([]config.Layer,
 	var names []string
 	var rules map[string]string
 	for _, in := range detected {
-		matched, ok := in.Detection().Match(dir)
+		matched, ok := scanner.Match(in.Detection())
 		if !ok {
 			continue
 		}

@@ -75,9 +75,11 @@ func (d *Daemon) setupPlan(p registry.Project, w worktreeRef) prepare.Plan {
 			}
 			return d.applyPlan(p, testPlan)
 		}})
-		env := d.setupEnv(ctx, p, w, w.dir, cfg)
-		for _, command := range cfg.OnCreate {
-			steps = append(steps, prepare.Shell("on_create: "+command, command, w.dir, env))
+		if len(cfg.OnCreate) > 0 {
+			env := d.setupEnv(ctx, p, w, w.dir, cfg)
+			for _, command := range cfg.OnCreate {
+				steps = append(steps, prepare.Shell("on_create: "+command, command, w.dir, env))
+			}
 		}
 		steps = append(steps, d.preparingHookSteps(p, w, cfg)...)
 		return steps, nil

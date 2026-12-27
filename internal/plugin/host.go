@@ -28,6 +28,7 @@ import (
 
 	"github.com/getbarn/barn/internal/catalog"
 	"github.com/getbarn/barn/internal/config"
+	"github.com/getbarn/barn/internal/detect"
 	"github.com/getbarn/barn/internal/engine"
 	"github.com/getbarn/barn/internal/recipe"
 	"github.com/getbarn/barn/internal/runtimes"
@@ -99,14 +100,77 @@ type installed struct {
 	Global bool   `json:"global,omitempty"`
 }
 
+type serviceDomainEntry struct {
+	engine *engine.Manifest
+	domain engine.ServiceDomain
+}
+
+// hostSnapshot caches derived views of the installed Plugins so read-heavy
+// hot paths (routing, SSE polling, ResolveDir, hook checks) do O(1) lookups
+// without re-cloning and re-sorting h.plugins.
+type hostSnapshot struct {
+	gen            uint64
+	sorted         []Plugin
+	engines        engine.Set
+	showing        []Plugin
+	serviceDomains map[string]serviceDomainEntry
+	hooked         map[string]bool
+}
+
+type resolvedEntry struct {
+	hostGen uint64
+	catalog *catalog.Catalog
+	res     recipe.Resolved
+	err     error
+	deps    map[string]fileState
+}
+
 // Host keeps the installed Plugins and runs their modules. It is safe for
 // concurrent use.
 type Host struct {
 	opts    Options
 	runtime *runtime
 
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	plugins map[string]Plugin // by name
+	snap    hostSnapshot
+
+	cacheMu       sync.RWMutex
+	resolvedCache map[string]resolvedEntry
+}
+
+func (h *Host) rebuildSnapshotLocked() {
+	sorted := slices.SortedFunc(maps.Values(h.plugins), func(a, b Plugin) int { return cmp.Compare(a.Name, b.Name) })
+	var engines engine.Set
+	var showing []Plugin
+	serviceDomains := map[string]serviceDomainEntry{}
+	hooked := map[string]bool{}
+	for _, p := range sorted {
+		engines = append(engines, p.Engines...)
+		d := p.Dashboard
+		if len(d.Links)+len(d.Badges)+len(d.Actions) > 0 {
+			showing = append(showing, p)
+		}
+		for _, e := range p.Engines {
+			for _, sd := range e.Domains {
+				serviceDomains[sd.Label] = serviceDomainEntry{engine: e, domain: sd}
+			}
+		}
+		for _, ev := range p.Hooks {
+			hooked[ev] = true
+		}
+	}
+	h.snap = hostSnapshot{
+		gen:            h.snap.gen + 1,
+		sorted:         sorted,
+		engines:        engines,
+		showing:        showing,
+		serviceDomains: serviceDomains,
+		hooked:         hooked,
+	}
+	h.cacheMu.Lock()
+	clear(h.resolvedCache)
+	h.cacheMu.Unlock()
 }
 
 // Open loads the Plugins installed in opts.Dir. A Plugin that can't be
@@ -121,7 +185,7 @@ func Open(opts Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &Host{opts: opts, runtime: rt, plugins: map[string]Plugin{}}
+	h := &Host{opts: opts, runtime: rt, plugins: map[string]Plugin{}, resolvedCache: map[string]resolvedEntry{}}
 	entries, err := os.ReadDir(opts.Dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		rt.close()
@@ -138,6 +202,7 @@ func Open(opts Options) (*Host, error) {
 		}
 		h.plugins[p.Name] = p
 	}
+	h.rebuildSnapshotLocked()
 	return h, nil
 }
 
@@ -180,7 +245,7 @@ func (h *Host) Inspect(src string) (Plugin, error) {
 		return Plugin{}, err
 	}
 	taken := map[string]string{} // Recipe name → who has it
-	h.mu.Lock()
+	h.mu.RLock()
 	for _, other := range h.plugins {
 		if other.Name == p.Name {
 			continue // adding p replaces it
@@ -189,7 +254,7 @@ func (h *Host) Inspect(src string) (Plugin, error) {
 			taken[r.Name] = "Plugin " + other.Name
 		}
 	}
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	for _, r := range m.Recipes {
 		if who, ok := taken[r.Name]; ok {
 			return Plugin{}, fmt.Errorf("Plugin %s adds Recipe %s, but %s already has a Recipe of that name", p.Name, r.Name, who)
@@ -318,29 +383,30 @@ func (h *Host) add(src, source string, global bool, digest string) (added Plugin
 	}
 	h.plugins[p.Name] = p
 	h.runtime.forget(p.Name)
+	h.rebuildSnapshotLocked()
 	return p, replaced, nil
 }
 
 // List returns the installed Plugins, sorted by name.
 func (h *Host) List() []Plugin {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.SortedFunc(maps.Values(h.plugins), func(a, b Plugin) int { return cmp.Compare(a.Name, b.Name) })
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return slices.Clone(h.snap.sorted)
 }
 
 // Recipes are every Recipe that may detect a Project, in detection order:
 // the installed Plugins', by Plugin name, then in the order each declares
 // them.
 func (h *Host) Recipes() []recipe.Recipe {
-	return h.recipes(h.knownEngines())
+	return h.recipes(h.knownEngines(), nil)
 }
 
 // recipes are Recipes, whose layers' Services may name engines.
-func (h *Host) recipes(engines engine.Known) []recipe.Recipe {
+func (h *Host) recipes(engines engine.Known, reads map[string]fileState) []recipe.Recipe {
 	var recipes []recipe.Recipe
 	for _, p := range h.List() {
 		for _, r := range p.Recipes {
-			recipes = append(recipes, pluginRecipe{host: h, plugin: p, decl: r, engines: engines})
+			recipes = append(recipes, pluginRecipe{host: h, plugin: p, decl: r, engines: engines, reads: reads})
 		}
 	}
 	return recipes
@@ -363,7 +429,70 @@ func (h *Host) ResolveDirAssuming(dir string, assumed []*engine.Manifest) (recip
 	return h.resolveDir(dir, assumed, nil)
 }
 
+func (h *Host) currentCatalog() *catalog.Catalog {
+	if h.opts.Catalog == nil {
+		return nil
+	}
+	return h.opts.Catalog()
+}
+
 func (h *Host) resolveDir(dir string, assumed []*engine.Manifest, found []runtimes.Runtime) (recipe.Resolved, error) {
+	if len(assumed) > 0 {
+		return h.resolveDirUncached(dir, assumed, found, nil, nil)
+	}
+	h.mu.RLock()
+	hostGen := h.snap.gen
+	h.mu.RUnlock()
+	cat := h.currentCatalog()
+
+	h.cacheMu.RLock()
+	cached, ok := h.resolvedCache[dir]
+	h.cacheMu.RUnlock()
+	if ok && cached.hostGen == hostGen && cached.catalog == cat && unchanged(cached.deps) {
+		if cached.err != nil {
+			return recipe.Resolved{}, cached.err
+		}
+		res := cloneResolved(cached.res)
+		if found != nil {
+			res.RuntimeWarnings = runtimes.Check(dir, found, res.Database.Engine)
+		}
+		return res, nil
+	}
+
+	deps := map[string]fileState{}
+	record := func(path string) {
+		if path == "" {
+			return
+		}
+		if _, seen := deps[path]; !seen {
+			deps[path] = stat(path)
+		}
+	}
+	record(h.opts.GlobalConfig)
+	record(filepath.Join(dir, config.FileName))
+	record(filepath.Join(dir, config.LocalFileName))
+	record(filepath.Join(dir, ".git"))
+
+	res, err := h.resolveDirUncached(dir, nil, nil, cat, deps)
+	h.cacheMu.Lock()
+	h.resolvedCache[dir] = resolvedEntry{
+		hostGen: hostGen,
+		catalog: cat,
+		res:     cloneResolved(res),
+		err:     err,
+		deps:    deps,
+	}
+	h.cacheMu.Unlock()
+	if err != nil {
+		return recipe.Resolved{}, err
+	}
+	if found != nil {
+		res.RuntimeWarnings = runtimes.Check(dir, found, res.Database.Engine)
+	}
+	return res, nil
+}
+
+func (h *Host) resolveDirUncached(dir string, assumed []*engine.Manifest, found []runtimes.Runtime, cat *catalog.Catalog, deps map[string]fileState) (recipe.Resolved, error) {
 	layers, err := config.LoadLayers(dir)
 	if err != nil {
 		return recipe.Resolved{}, err
@@ -372,18 +501,57 @@ func (h *Host) resolveDir(dir string, assumed []*engine.Manifest, found []runtim
 	if err != nil {
 		return recipe.Resolved{}, err
 	}
-	engines := engine.Known{Installed: append(h.Engines(), assumed...), Fetchable: h.FetchableEngines()}
+	if cat == nil {
+		cat = h.currentCatalog()
+	}
+	var scanner *detect.Scanner
+	if deps != nil {
+		scanner = detect.NewScanner(dir, func(path string) {
+			if _, seen := deps[path]; !seen {
+				deps[path] = stat(path)
+			}
+		})
+	}
+	installed := h.Engines()
+	if len(assumed) > 0 {
+		installed = append(slices.Clone(installed), assumed...)
+	}
+	engines := engine.Known{Installed: installed, Fetchable: h.fetchableEngines(cat)}
 	res, err := recipe.Resolve(recipe.Input{
 		Dir:              dir,
 		Layers:           layers,
-		Recipes:          h.recipes(engines),
+		Recipes:          h.recipes(engines, deps),
 		Engines:          engines.Installed,
 		FetchableEngines: engines.Fetchable,
-		Integrations:     h.integrations(engines),
+		Integrations:     h.integrations(engines, deps),
 		Runtimes:         found,
+		Scanner:          scanner,
 	})
 	res.Plugins = on
 	return res, err
+}
+
+func cloneResolved(r recipe.Resolved) recipe.Resolved {
+	r.Integrations = slices.Clone(r.Integrations)
+	r.IntegrationRules = maps.Clone(r.IntegrationRules)
+	r.Plugins = slices.Clone(r.Plugins)
+	r.Processes = slices.Clone(r.Processes)
+	r.Disabled = slices.Clone(r.Disabled)
+	if r.BucketCopyLimit != nil {
+		v := *r.BucketCopyLimit
+		r.BucketCopyLimit = &v
+	}
+	r.Env = maps.Clone(r.Env)
+	r.LinkedEnv = maps.Clone(r.LinkedEnv)
+	r.Services = slices.Clone(r.Services)
+	r.Buckets = slices.Clone(r.Buckets)
+	r.Copy = slices.Clone(r.Copy)
+	r.OnCreate = slices.Clone(r.OnCreate)
+	r.OnRemove = slices.Clone(r.OnRemove)
+	r.TestDatabaseWarnings = slices.Clone(r.TestDatabaseWarnings)
+	r.Warnings = slices.Clone(r.Warnings)
+	r.RuntimeWarnings = slices.Clone(r.RuntimeWarnings)
+	return r
 }
 
 // knownEngines are the installed Engines and those Barn can fetch.
@@ -396,15 +564,15 @@ func (h *Host) knownEngines() engine.Known {
 // Plugin not installed adds at its latest release for this Barn's Plugin
 // API.
 func (h *Host) FetchableEngines() []string {
-	if h.opts.Catalog == nil {
-		return nil
-	}
-	cat := h.opts.Catalog()
+	return h.fetchableEngines(h.currentCatalog())
+}
+
+func (h *Host) fetchableEngines(cat *catalog.Catalog) []string {
 	if cat == nil {
 		return nil
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	var engines []string
 	for _, p := range cat.Plugins {
 		if _, installed := h.plugins[p.Name]; installed {
@@ -421,7 +589,14 @@ func (h *Host) FetchableEngines() []string {
 // response into res. what names the call in errors, such as "the procfile
 // Recipe (Plugin procfile)".
 func (h *Host) call(p Plugin, what string, req request, dir string, res any) error {
-	out, err := h.runtime.call(p, req, dir)
+	return h.callTracked(p, what, req, dir, res, nil)
+}
+
+func (h *Host) callTracked(p Plugin, what string, req request, dir string, res any, reads map[string]fileState) error {
+	out, depReads, err := h.runtime.callTracked(p, req, dir)
+	if reads != nil {
+		maps.Copy(reads, depReads)
+	}
 	return decode(what, out, err, res)
 }
 
@@ -432,11 +607,23 @@ func (h *Host) callFresh(p Plugin, what string, req request, dir string, res any
 	return decode(what, out, err, res)
 }
 
+type errorEnvelope interface {
+	responseErr() string
+}
+
 // decode reads a module's response out (or the error err running it) into
 // res. what names the call, as for Host.call.
 func decode(what string, out []byte, err error, res any) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", what, err)
+	}
+	if ee, ok := res.(errorEnvelope); ok {
+		if uerr := json.Unmarshal(out, res); uerr == nil {
+			if msg := ee.responseErr(); msg != "" {
+				return fmt.Errorf("%s: %s", what, msg)
+			}
+			return nil
+		}
 	}
 	var envelope struct {
 		Error string `json:"error"`

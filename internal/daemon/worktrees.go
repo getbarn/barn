@@ -123,9 +123,9 @@ func (d *Daemon) serveKnownWorktrees(p registry.Project) {
 	defer d.syncMu.Unlock()
 	for _, w := range d.registry.Worktrees(p.Path) {
 		ref := d.linkedWorktreeRef(p, w)
-		d.servedMu.Lock()
+		d.servedMu.RLock()
 		_, ok := d.served[ref.dir]
-		d.servedMu.Unlock()
+		d.servedMu.RUnlock()
 		if !ok {
 			d.applyEnvPatch(p, ref)
 			d.serveWorktree(p, ref)

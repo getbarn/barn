@@ -36,7 +36,7 @@ func validateIntegrations(integrations []IntegrationDecl) error {
 // info` know Integrations by name.
 func (h *Host) integrationsTaken(p Plugin) error {
 	taken := map[string]string{} // Integration name → who has it
-	h.mu.Lock()
+	h.mu.RLock()
 	for _, other := range h.plugins {
 		if other.Name == p.Name {
 			continue // adding p replaces it
@@ -45,7 +45,7 @@ func (h *Host) integrationsTaken(p Plugin) error {
 			taken[in.Name] = "Plugin " + other.Name
 		}
 	}
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	for _, in := range p.Integrations {
 		if who, ok := taken[in.Name]; ok {
 			return fmt.Errorf("Plugin %s adds Integration %s, but %s already has an Integration of that name", p.Name, in.Name, who)
@@ -58,15 +58,15 @@ func (h *Host) integrationsTaken(p Plugin) error {
 // installed Plugins'. The Recipe Resolver applies the detected ones by name,
 // whichever Plugin adds them.
 func (h *Host) Integrations() []recipe.Integration {
-	return h.integrations(h.knownEngines())
+	return h.integrations(h.knownEngines(), nil)
 }
 
 // integrations are Integrations, whose layers' Services may name engines.
-func (h *Host) integrations(engines engine.Known) []recipe.Integration {
+func (h *Host) integrations(engines engine.Known, reads map[string]fileState) []recipe.Integration {
 	var integrations []recipe.Integration
 	for _, p := range h.List() {
 		for _, in := range p.Integrations {
-			integrations = append(integrations, pluginIntegration{host: h, plugin: p, decl: in, engines: engines})
+			integrations = append(integrations, pluginIntegration{host: h, plugin: p, decl: in, engines: engines, reads: reads})
 		}
 	}
 	return integrations
@@ -81,15 +81,20 @@ type pluginIntegration struct {
 	decl   IntegrationDecl
 	// engines are the Engines its layer's Services may name.
 	engines engine.Known
+	// reads, if non-nil, collects file dependencies observed during Defaults.
+	reads map[string]fileState
 }
 
 // integrationResponse is a module's answer to an Integration call (see
 // sdk.IntegrationResult).
 type integrationResponse struct {
+	Error string `json:"error"`
 	// Layer is keyed like barn.toml.
 	Layer    json.RawMessage `json:"layer"`
 	Warnings []string        `json:"warnings"`
 }
+
+func (r *integrationResponse) responseErr() string { return r.Error }
 
 func (in pluginIntegration) Name() string           { return in.decl.Name }
 func (in pluginIntegration) Detection() detect.Rule { return in.decl.Detect }
@@ -102,7 +107,7 @@ func (in pluginIntegration) source() string {
 
 func (in pluginIntegration) Defaults(dir string) (config.Layer, error) {
 	var res integrationResponse
-	if err := in.host.call(in.plugin, in.source(), request{Call: callIntegration, Name: in.decl.Name}, dir, &res); err != nil {
+	if err := in.host.callTracked(in.plugin, in.source(), request{Call: callIntegration, Name: in.decl.Name}, dir, &res, in.reads); err != nil {
 		return config.Layer{}, err
 	}
 	l, err := parseLayer(in.source(), res.Layer, in.engines)

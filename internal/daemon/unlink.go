@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/getbarn/barn/internal/api"
 	"github.com/getbarn/barn/internal/recipe"
@@ -46,11 +47,15 @@ func (d *Daemon) unlink(ctx context.Context, dir string) (api.UnlinkResponse, er
 		return api.UnlinkResponse{}, fmt.Errorf("unlinking %q: %w", p.Name, err)
 	}
 	d.watcher.Unwatch(p.Path)
+	var wg sync.WaitGroup
 	for _, w := range worktrees {
-		d.stopWorktree(ctx, w.dir)
-		d.preparer.Forget(w.dir)
-		d.forgetMadeBuckets(w.dir)
+		wg.Go(func() {
+			d.stopWorktree(ctx, w.dir)
+			d.preparer.Forget(w.dir)
+			d.forgetMadeBuckets(w.dir)
+		})
 	}
+	wg.Wait()
 	d.addOrphans(orphans, gone)
 	d.projectUnlinked(p)
 	for _, o := range orphans {

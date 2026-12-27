@@ -215,19 +215,27 @@ func (d *Daemon) controlServices(ctx context.Context, action string, req api.Ser
 	if err != nil {
 		return api.ServiceList{}, err
 	}
-	list := api.ServiceList{Services: []api.Service{}}
+	statuses := make([]api.Service, len(names))
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			if action == "up" {
+				errs[i] = d.services.Up(ctx, name)
+			} else {
+				errs[i] = d.services.Down(ctx, name)
+			}
+			st, _ := d.services.Status(name)
+			statuses[i] = apiService(st)
+		})
+	}
+	wg.Wait()
+	list := api.ServiceList{Services: statuses}
 	var failed []string
-	for _, name := range names {
-		if action == "up" {
-			err = d.services.Up(ctx, name)
-		} else {
-			err = d.services.Down(ctx, name)
-		}
+	for _, err := range errs {
 		if err != nil {
 			failed = append(failed, err.Error())
 		}
-		st, _ := d.services.Status(name)
-		list.Services = append(list.Services, apiService(st))
 	}
 	if len(failed) > 0 {
 		return list, &api.Error{Code: api.CodeServiceFailed, Message: strings.Join(failed, "; ")}
