@@ -41,13 +41,9 @@ func dialPostgres(t *testing.T, d *testkit.Daemon, port int, db string) *pgwire.
 	return conn
 }
 
-// pinnedPluginUser and pinnedCopyMarkerTable are declared by the first-party
-// Engine manifests in the currently pinned github.com/lanewayhq/plugins
-// module. Switch these to Barn's names once go.mod pins
-// github.com/getbarn/plugins.
 const (
-	pinnedPluginUser      = "laneway"
-	pinnedCopyMarkerTable = "laneway_copy_in_progress"
+	pinnedPluginUser      = "barn"
+	pinnedCopyMarkerTable = "barn_copy_in_progress"
 )
 
 func connectPostgres(d *testkit.Daemon, port int, db string) (*pgwire.Conn, error) {

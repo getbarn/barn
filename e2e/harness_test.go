@@ -15,14 +15,10 @@ import (
 	"github.com/getbarn/barn/internal/testkit"
 )
 
-// The currently pinned github.com/lanewayhq/plugins module's Harness and Boost
-// Generators still emit the old CLI/brand names. Switch these to Barn's names
-// (and remove the `lane` symlink in barnBin) once go.mod pins
-// github.com/getbarn/plugins.
 const (
-	pinnedHarnessCLI     = "lane"
-	pinnedHarnessBrand   = "Laneway"
-	pinnedBoostGuideline = ".ai/guidelines/laneway.md"
+	pinnedHarnessCLI     = "barn"
+	pinnedHarnessBrand   = "Barn"
+	pinnedBoostGuideline = ".ai/guidelines/barn.md"
 )
 
 // barnBin is a built `barn` for running generated Harness commands, built
@@ -41,14 +37,6 @@ var barnBin = sync.OnceValues(func() (string, error) {
 	cmd.Dir = filepath.Dir(strings.TrimSpace(string(out)))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", errors.New(string(out))
-	}
-	// While go.mod still pins github.com/lanewayhq/plugins, its generated hooks
-	// invoke `lane`; symlink it to the compiled `barn` binary so the hook tests
-	// exercise Barn end to end.
-	if pinnedHarnessCLI != "barn" {
-		if err := os.Symlink("barn", filepath.Join(dir, pinnedHarnessCLI)); err != nil {
-			return "", err
-		}
 	}
 	return dir, nil
 })
@@ -516,8 +504,7 @@ func TestHarnessAddClaudeImportsAgentsMdIntoAnExistingClaudeMd(t *testing.T) {
 
 	res = d.MustRunCLI(repo.Dir, "harness", "add", "claude")
 
-	// Once github.com/getbarn/plugins checks `<!-- barn:begin`, claude will
-	// emit the CLAUDE.md block again and print "CLAUDE.md is up to date".
+	assertContains(t, res.Stdout, "CLAUDE.md is up to date")
 	assertFile(t, path, doc)
 }
 

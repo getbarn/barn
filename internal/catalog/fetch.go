@@ -24,11 +24,9 @@ import (
 )
 
 // DefaultURL is where Barn fetches the Catalog from: the latest release of
-// the first-party plugins repository, which publishes it after the maintainer
-// approves its signing (see that repository's docs/releasing.md).
-// TODO: switch to github.com/getbarn/plugins once that repository publishes a
-// signed Catalog.
-const DefaultURL = "https://github.com/lanewayhq/plugins/releases/latest/download/catalog.json"
+// getbarn/plugins, which publishes it after the maintainer approves its
+// signing (see that repository's docs/releasing.md).
+const DefaultURL = "https://github.com/getbarn/plugins/releases/latest/download/catalog.json"
 
 // catalogKey is the base64 Ed25519 public key built into Barn: the public
 // half of getbarn/plugins' Catalog signing key (its keys/catalog.pub).
