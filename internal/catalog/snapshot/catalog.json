@@ -93,6 +93,20 @@
               }
             }
           ]
+        },
+        {
+          "version": "0.5.0",
+          "api_version": 1,
+          "url": "https://github.com/getbarn/plugins/releases/download/laravel/v0.5.0/laravel-0.5.0.tar.gz",
+          "sha256": "99a7a5fe0810a81220d6076deedf61b3b39f40cd3d9c433f2d1b71c694f6ab04",
+          "recipes": [
+            {
+              "name": "laravel",
+              "detect": {
+                "file": "artisan"
+              }
+            }
+          ]
         }
       ]
     },
@@ -116,6 +130,15 @@
           "engines": [
             "mailpit"
           ]
+        },
+        {
+          "version": "1.2.0",
+          "api_version": 2,
+          "url": "https://github.com/getbarn/plugins/releases/download/mailpit/v1.2.0/mailpit-1.2.0.tar.gz",
+          "sha256": "4b6b36948526680a23f9ff0e2cb891ae28354cefa85c750f95831625f20886cd",
+          "engines": [
+            "mailpit"
+          ]
         }
       ]
     },
@@ -136,6 +159,15 @@
           "api_version": 1,
           "url": "https://github.com/getbarn/plugins/releases/download/mariadb/v1.1.0/mariadb-1.1.0.tar.gz",
           "sha256": "5515ec97b045b76ef991675525cfeb88e36f122c7b3f0a72c371424cc8454bda",
+          "engines": [
+            "mariadb"
+          ]
+        },
+        {
+          "version": "1.2.0",
+          "api_version": 2,
+          "url": "https://github.com/getbarn/plugins/releases/download/mariadb/v1.2.0/mariadb-1.2.0.tar.gz",
+          "sha256": "b251dd2b00ce3d8b813072a651e4f4496271784ce437f4d90cd456c63a9be16f",
           "engines": [
             "mariadb"
           ]
@@ -171,6 +203,15 @@
           "engines": [
             "mysql"
           ]
+        },
+        {
+          "version": "1.2.0",
+          "api_version": 2,
+          "url": "https://github.com/getbarn/plugins/releases/download/mysql/v1.2.0/mysql-1.2.0.tar.gz",
+          "sha256": "7e3c81c2f9db51faaa77e0c4864294aff3ac153a329e9db90edda5689d3223e9",
+          "engines": [
+            "mysql"
+          ]
         }
       ]
     },
@@ -191,6 +232,15 @@
           "api_version": 1,
           "url": "https://github.com/getbarn/plugins/releases/download/postgres/v1.1.0/postgres-1.1.0.tar.gz",
           "sha256": "5e0037ff5bcd93eab4d1cef3a2259ead4c3d78fb92304e678ecddea35b38187a",
+          "engines": [
+            "postgres"
+          ]
+        },
+        {
+          "version": "1.2.0",
+          "api_version": 2,
+          "url": "https://github.com/getbarn/plugins/releases/download/postgres/v1.2.0/postgres-1.2.0.tar.gz",
+          "sha256": "c4a0bd78b8279b13ec742e11d28f0dad93957e7c8f40d0466fcef7f1cf41d99b",
           "engines": [
             "postgres"
           ]
@@ -269,6 +319,15 @@
           "engines": [
             "redis"
           ]
+        },
+        {
+          "version": "1.1.0",
+          "api_version": 2,
+          "url": "https://github.com/getbarn/plugins/releases/download/redis/v1.1.0/redis-1.1.0.tar.gz",
+          "sha256": "8256bf063414e6ef08e6c426496eb1c3550a326c1207b8e11465d8e9475113b8",
+          "engines": [
+            "redis"
+          ]
         }
       ]
     },
@@ -289,6 +348,15 @@
           "api_version": 1,
           "url": "https://github.com/getbarn/plugins/releases/download/rustfs/v1.1.0/rustfs-1.1.0.tar.gz",
           "sha256": "bb8851fccced12d2634ec5bb2819210d428dfd4b125837895bb80cfbd53d8065",
+          "engines": [
+            "rustfs"
+          ]
+        },
+        {
+          "version": "1.2.0",
+          "api_version": 2,
+          "url": "https://github.com/getbarn/plugins/releases/download/rustfs/v1.2.0/rustfs-1.2.0.tar.gz",
+          "sha256": "cb988e4143a34666d6d10fd9549af7af76fc500b48c376d7d730c3a5ef1d044a",
           "engines": [
             "rustfs"
           ]
