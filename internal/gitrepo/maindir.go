@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // MainDir is the main Worktree's directory of the linked Worktree whose root
@@ -29,10 +30,15 @@ func MainDir(dir string) (string, bool) {
 
 // resolveFast resolves a checkout when dir is the checkout root itself,
 // avoiding spawning `git rev-parse` for the common Daemon/Dashboard/CLI case.
-// Subdirectories, submodules, bare repositories, and error cases return false
-// so Resolve falls back to git.
+// Subdirectories, submodules, bare repositories, repositories owned by
+// another user (which git checks against safe.directory), and error cases
+// return false so Resolve falls back to git.
 func resolveFast(dir string) (Checkout, bool) {
-	eval, err := filepath.EvalSymlinks(dir)
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return Checkout{}, false
+	}
+	eval, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return Checkout{}, false
 	}
@@ -42,7 +48,13 @@ func resolveFast(dir string) (Checkout, bool) {
 	if err != nil {
 		return Checkout{}, false
 	}
+	if !ownedByCurrentUser(fi) {
+		return Checkout{}, false
+	}
 	if fi.IsDir() {
+		if !validGitCommonDir(dotGit) {
+			return Checkout{}, false
+		}
 		if hfi, err := os.Stat(filepath.Join(dotGit, "HEAD")); err != nil || !hfi.Mode().IsRegular() {
 			return Checkout{}, false
 		}
@@ -60,6 +72,9 @@ func resolveFast(dir string) (Checkout, bool) {
 		return Checkout{}, false
 	}
 	gitDir = filepath.Clean(gitDir)
+	if gfi, err := os.Stat(gitDir); err != nil || !gfi.IsDir() || !ownedByCurrentUser(gfi) {
+		return Checkout{}, false
+	}
 	if hfi, err := os.Stat(filepath.Join(gitDir, "HEAD")); err != nil || !hfi.Mode().IsRegular() {
 		return Checkout{}, false
 	}
@@ -76,10 +91,30 @@ func resolveFast(dir string) (Checkout, bool) {
 	if filepath.Base(commonDir) != ".git" {
 		return Checkout{}, false
 	}
+	if cfi, err := os.Stat(commonDir); err != nil || !cfi.IsDir() || !ownedByCurrentUser(cfi) || !validGitCommonDir(commonDir) {
+		return Checkout{}, false
+	}
 	if filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
 		return Checkout{}, false
 	}
 	return Checkout{MainDir: filepath.Dir(commonDir), Dir: eval, Name: filepath.Base(gitDir)}, true
+}
+
+func ownedByCurrentUser(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return st.Uid == uint32(os.Geteuid())
+}
+
+func validGitCommonDir(dir string) bool {
+	ofi, err := os.Stat(filepath.Join(dir, "objects"))
+	if err != nil || !ofi.IsDir() {
+		return false
+	}
+	rfi, err := os.Stat(filepath.Join(dir, "refs"))
+	return err == nil && rfi.IsDir()
 }
 
 // relativeTo is path, made absolute against dir if it is relative.

@@ -183,7 +183,7 @@ func (rt *runtime) call(p Plugin, req request, dir string) ([]byte, error) {
 // callTracked is call, also returning the file states the call depended on.
 // Concurrent cold calls with the same key share a single WASM execution.
 func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[string]fileState, error) {
-	in, mounts, err := encodeRequest(req, dir)
+	in, mounts, err := encodeRequest(p.APIVersion, req, dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -230,7 +230,7 @@ func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[s
 // callFresh is call without reusing a result, for calls that are about
 // something other than the Project's files, such as an event.
 func (rt *runtime) callFresh(p Plugin, req request, dir string) ([]byte, error) {
-	in, mounts, err := encodeRequest(req, dir)
+	in, mounts, err := encodeRequest(p.APIVersion, req, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +240,11 @@ func (rt *runtime) callFresh(p Plugin, req request, dir string) ([]byte, error) 
 // encodeRequest is req as the module reads it, about the Project in dir, and
 // the directories the module sees, by where it sees them: the Project and,
 // if dir is a linked Worktree, the main Worktree.
-func encodeRequest(req request, dir string) ([]byte, map[string]*recordingFS, error) {
-	req.APIVersion, req.Dir, req.HostDir = APIVersion, projectMount, dir
+func encodeRequest(apiVersion int, req request, dir string) ([]byte, map[string]*recordingFS, error) {
+	if apiVersion == 0 {
+		apiVersion = MinAPIVersion
+	}
+	req.APIVersion, req.Dir, req.HostDir = apiVersion, projectMount, dir
 	if abs, err := filepath.Abs(dir); err == nil {
 		req.HostDir = abs
 	}
@@ -358,11 +361,23 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 // when it changes. When a regular file's mtime is within the filesystem's
 // coarse timestamp window when captured, its content hash is kept too so
 // rapid same-size rewrites still invalidate the cache.
+const (
+	// racyMtimeWindow covers coarse filesystem mtime granularity (up to 2s on
+	// FAT/exFAT/network mounts) as well as rapid back-to-back writes.
+	racyMtimeWindow = 2 * time.Second
+	// maxHashBytes bounds content hashing so large files checked only for
+	// existence never trigger big allocations.
+	maxHashBytes = 64 << 10
+)
+
 type fileState struct {
 	exists bool
 	dir    bool
+	reg    bool
 	size   int64
 	mod    time.Time
+	ctim   time.Time
+	dev    uint64
 	ino    uint64
 	racy   bool
 	hash   [32]byte
@@ -373,12 +388,24 @@ func stat(file string) fileState {
 	if err != nil {
 		return fileState{}
 	}
-	var ino uint64
+	var dev, ino uint64
+	var ctim time.Time
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		dev = uint64(st.Dev)
 		ino = uint64(st.Ino)
+		ctim = time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))
 	}
-	fs := fileState{exists: true, dir: fi.IsDir(), size: fi.Size(), mod: fi.ModTime(), ino: ino}
-	if !fs.dir && time.Since(fs.mod) < 50*time.Millisecond {
+	fs := fileState{
+		exists: true,
+		dir:    fi.IsDir(),
+		reg:    fi.Mode().IsRegular(),
+		size:   fi.Size(),
+		mod:    fi.ModTime(),
+		ctim:   ctim,
+		dev:    dev,
+		ino:    ino,
+	}
+	if fs.reg && fs.size <= maxHashBytes && time.Since(fs.mod) < racyMtimeWindow {
 		if data, err := os.ReadFile(file); err == nil {
 			fs.racy = true
 			fs.hash = sha256.Sum256(data)
@@ -397,13 +424,22 @@ func unchanged(reads map[string]fileState) bool {
 			}
 			continue
 		}
-		if !was.exists || was.dir != fi.IsDir() || was.size != fi.Size() || !was.mod.Equal(fi.ModTime()) {
+		if !was.exists || was.dir != fi.IsDir() || was.reg != fi.Mode().IsRegular() ||
+			was.size != fi.Size() || !was.mod.Equal(fi.ModTime()) {
 			return false
 		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok && was.ino != uint64(st.Ino) {
-			return false
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			if was.dev != uint64(st.Dev) || was.ino != uint64(st.Ino) {
+				return false
+			}
+			if !was.ctim.Equal(time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))) {
+				return false
+			}
 		}
 		if was.racy {
+			if !fi.Mode().IsRegular() || fi.Size() > maxHashBytes {
+				return false
+			}
 			data, err := os.ReadFile(file)
 			if err != nil || sha256.Sum256(data) != was.hash {
 				return false

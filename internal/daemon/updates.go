@@ -179,7 +179,7 @@ func (d *Daemon) updatable(name string) ([]plugin.Plugin, error) {
 // that every pin allows, if it is newer than p, or p's version isn't
 // allowed. warning says why there is none, if pins allow no release.
 func updateFor(cat *catalog.Catalog, p plugin.Plugin, pins []config.Pin) (r catalog.Release, ok bool, warning string) {
-	releases := cat.Releases(p.Name, plugin.APIVersion)
+	releases := cat.ReleasesInRange(p.Name, plugin.MinAPIVersion, plugin.APIVersion)
 	r, ok = newestAllowed(releases, pins)
 	if !ok {
 		if len(releases) > 0 && len(pins) > 0 {
@@ -252,7 +252,7 @@ func (d *Daemon) pins(dirs ...string) map[string][]config.Pin {
 func latestAllowed(cat *catalog.Catalog, pins map[string][]config.Pin) map[string]catalog.Release {
 	latest := map[string]catalog.Release{}
 	for _, p := range cat.Plugins {
-		if r, ok := newestAllowed(cat.Releases(p.Name, plugin.APIVersion), pins[p.Name]); ok {
+		if r, ok := newestAllowed(cat.ReleasesInRange(p.Name, plugin.MinAPIVersion, plugin.APIVersion), pins[p.Name]); ok {
 			latest[p.Name] = r
 		}
 	}
@@ -278,13 +278,24 @@ func (d *Daemon) previewUpdate(ctx context.Context, p plugin.Plugin, r catalog.R
 			u.NewHTTPHosts = append(u.NewHTTPHosts, host)
 		}
 	}
+	oldHostNet := map[string]bool{}
+	for _, e := range p.Engines {
+		if e.HostNetwork {
+			oldHostNet[e.Name] = true
+		}
+	}
+	for _, e := range next.Engines {
+		if e.HostNetwork && !oldHostNet[e.Name] {
+			u.NewHostNetworkEngines = append(u.NewHostNetworkEngines, e.Name)
+		}
+	}
 	return u, nil
 }
 
 // releaseOf is the release the Catalog lists for the confirmed update u, if
 // it still lists it.
 func releaseOf(cat *catalog.Catalog, u api.PluginUpdate) (catalog.Release, bool) {
-	for _, r := range cat.Releases(u.Name, plugin.APIVersion) {
+	for _, r := range cat.ReleasesInRange(u.Name, plugin.MinAPIVersion, plugin.APIVersion) {
 		if r.Version == u.To && r.SHA256 == u.SHA256 {
 			return r, true
 		}

@@ -55,6 +55,8 @@ func main() {
 	bindOnly := flag.Bool("bind-only", false, "bind the port but never listen")
 	exitWhen := flag.String("exit-when", "", "once listening, exit with status 1 as soon as this file exists")
 	readyFile := flag.String("ready-file", "", "create this file once listening")
+	reloadWhen := flag.String("reload-when", "", "once listening, close the listener for --reload-gap then re-listen as soon as this file exists")
+	reloadGap := flag.Duration("reload-gap", 400*time.Millisecond, "how long --reload-when keeps the port closed before re-listening")
 	flag.Parse()
 	go exitWhenOrphaned()
 	if *port == "" {
@@ -92,7 +94,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	err = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ws" {
 			echoWebSocket(w, r)
 			return
@@ -106,7 +108,31 @@ func main() {
 			Path:           r.URL.Path,
 			ForwardedProto: r.Header.Get("X-Forwarded-Proto"),
 		})
-	}))
+	})
+	if *reloadWhen != "" {
+		reloaded := make(chan struct{})
+		go func() {
+			for {
+				if _, err := os.Stat(*reloadWhen); err == nil {
+					ln.Close()
+					_ = os.WriteFile(*reloadWhen+".closed", nil, 0o644)
+					close(reloaded)
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		srv := &http.Server{Handler: handler}
+		_ = srv.Serve(ln)
+		<-reloaded
+		time.Sleep(*reloadGap)
+		ln, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", *port))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "testserver re-listen:", err)
+			os.Exit(1)
+		}
+	}
+	err = http.Serve(ln, handler)
 	fmt.Fprintln(os.Stderr, "testserver:", err)
 	os.Exit(1)
 }

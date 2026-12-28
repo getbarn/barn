@@ -425,7 +425,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	if derr := d.dashboard.Shutdown(ctx); err == nil {
 		err = derr
 	}
-	d.events.wait()
+	d.events.stopAndWait(ctx)
 	os.Remove(d.dashboardSocket())
 	d.watcher.Close()
 	d.stopListening()

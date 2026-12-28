@@ -6,9 +6,30 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"testing"
 	"time"
 )
+
+func TestReloadHelperProcess(t *testing.T) {
+	port := os.Getenv("BARN_SUPERVISOR_RELOAD_PORT")
+	if port == "" {
+		return
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		os.Exit(2)
+	}
+	time.Sleep(250 * time.Millisecond)
+	ln.Close()
+	time.Sleep(300 * time.Millisecond)
+	ln, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		os.Exit(3)
+	}
+	defer ln.Close()
+	time.Sleep(3 * time.Second)
+}
 
 func TestOutputPerGroupIsolationAndRingWraparound(t *testing.T) {
 	t.Parallel()
@@ -66,10 +87,12 @@ func TestReadyAddrFastPathSkipsReprobing(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 
 	r := &run{
-		port:    port,
-		addr:    ln.Addr().String(),
-		exited:  make(chan struct{}),
-		readyCh: make(chan struct{}),
+		port:     port,
+		addr:     ln.Addr().String(),
+		procDone: make(chan struct{}),
+		exited:   make(chan struct{}),
+		ready:    true,
+		readyCh:  make(chan struct{}),
 	}
 	close(r.readyCh)
 	p := &Process{
@@ -86,12 +109,24 @@ func TestReadyAddrFastPathSkipsReprobing(t *testing.T) {
 		t.Fatalf("WaitAddr on ready run = %q, %v; want %q, nil", got, err, addr)
 	}
 
-	// Once exited, ReadyAddr must report false and WaitAddr must fail immediately.
-	r.exitErr = io.EOF
-	close(r.exited)
+	// InvalidateReady clears cached readiness so ReadyAddr reports false.
+	p.InvalidateReady(addr)
 	if _, ok := p.ReadyAddr(); ok {
-		t.Fatal("ReadyAddr returned true after run exited")
+		t.Fatal("ReadyAddr returned true after InvalidateReady")
 	}
+
+	// Once procDone closes (before output drains / exited closes), ReadyAddr
+	// must report false immediately and WaitAddr must fail.
+	r.probeMu.Lock()
+	r.ready = true
+	close(r.readyCh)
+	r.probeMu.Unlock()
+	r.exitErr = io.EOF
+	close(r.procDone)
+	if _, ok := p.ReadyAddr(); ok {
+		t.Fatal("ReadyAddr returned true after procDone closed")
+	}
+	close(r.exited)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if _, err := p.WaitAddr(ctx); err == nil {
@@ -99,12 +134,56 @@ func TestReadyAddrFastPathSkipsReprobing(t *testing.T) {
 	}
 }
 
+func TestWaitAddrWaitsAcrossSelfRestartingListener(t *testing.T) {
+	t.Parallel()
+	s := New(slog.New(slog.NewTextHandler(io.Discard, nil)), Options{})
+	defer s.StopAll(context.Background())
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := fmt.Sprintf("BARN_SUPERVISOR_RELOAD_PORT={port} %q -test.run=^TestReloadHelperProcess$", exe)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p, err := s.start("wt", Spec{Name: "web", Command: cmd, Dir: t.TempDir(), HTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := p.WaitAddr(ctx)
+	if err != nil {
+		t.Fatalf("initial WaitAddr: %v", err)
+	}
+	// Wait until the first listener closes.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		c, derr := net.DialTimeout("tcp", addr, 50*time.Millisecond)
+		if derr != nil {
+			break
+		}
+		c.Close()
+		time.Sleep(20 * time.Millisecond)
+	}
+	// WaitAddr must wait for the server to re-bind instead of returning a dead address.
+	got, err := p.WaitAddr(ctx)
+	if err != nil {
+		t.Fatalf("WaitAddr during reload: %v", err)
+	}
+	c, err := net.DialTimeout("tcp", got, time.Second)
+	if err != nil {
+		t.Fatalf("dial after WaitAddr during reload: %v", err)
+	}
+	c.Close()
+}
+
 func BenchmarkReadyAddr(b *testing.B) {
 	r := &run{
-		port:    25000,
-		addr:    "127.0.0.1:25000",
-		exited:  make(chan struct{}),
-		readyCh: make(chan struct{}),
+		port:     25000,
+		addr:     "127.0.0.1:25000",
+		procDone: make(chan struct{}),
+		exited:   make(chan struct{}),
+		ready:    true,
+		readyCh:  make(chan struct{}),
 	}
 	close(r.readyCh)
 	p := &Process{

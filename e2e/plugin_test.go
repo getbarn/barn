@@ -117,21 +117,50 @@ func TestAPluginTargetingAnotherPluginAPIVersionIsRefused(t *testing.T) {
 	d := testkit.StartDaemon(t)
 	plugin := withManifest(t, testkit.Plugin(t, "procfile"), `{
   "name": "procfile",
-  "version": "2.0.0",
-  "api_version": 2,
+  "version": "3.0.0",
+  "api_version": 3,
   "recipes": [{"name": "procfile", "detect": {"file": "Procfile"}}]
 }`)
 
 	res := d.RunCLI(d.Home, "plugin", "add", "--yes", plugin)
 
 	if res.ExitCode == 0 {
-		t.Fatalf("adding a Plugin for Plugin API 2 exited 0:\n%s", res.Output())
+		t.Fatalf("adding a Plugin for Plugin API 3 exited 0:\n%s", res.Output())
 	}
-	assertContains(t, res.Stderr, "Plugin procfile targets Plugin API version 2, but this Barn speaks only version 1")
+	assertContains(t, res.Stderr, "Plugin procfile targets Plugin API version 3, but this Barn speaks only up to version 2")
 	assertContains(t, res.Stderr, "update Barn")
 	if list := d.MustRunCLI(d.Home, "plugin", "list"); !strings.Contains(list.Stdout, "No Plugins are installed") {
 		t.Errorf("the refused Plugin is listed:\n%s", list.Stdout)
 	}
+}
+
+func TestAddingAHostNetworkEngineDisclosesHostNetworkingInPreview(t *testing.T) {
+	t.Parallel()
+	d := testkit.StartDaemon(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "kv.toml"), `
+name = "kv"
+default_version = "1"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+command = ["redis-server", "--bind", "{host}", "--port", "{port}"]
+[[ready]]
+kind = "redis-ping"
+`)
+	writeFile(t, filepath.Join(dir, "plugin.json"), `{
+  "name": "kv",
+  "version": "1.2.0",
+  "api_version": 2,
+  "engines": ["kv.toml"]
+}`)
+
+	res := d.RunCLIWithInput(d.Home, "n\n", "plugin", "add", dir)
+	if res.ExitCode == 0 {
+		t.Fatalf("declining exited 0:\n%s", res.Output())
+	}
+	assertContains(t, res.Output(), "adds the Engine kv, image docker.io/library/redis, port 6379 (host network: container shares host network namespace)")
 }
 
 func TestAPluginWithAMalformedDetectionRuleIsRefusedNamingTheRule(t *testing.T) {

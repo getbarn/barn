@@ -79,6 +79,13 @@ type StaticRouter interface {
 	StaticDir(domain string) string
 }
 
+// UpstreamInvalidator is optionally implemented by a Router whose cached
+// upstream readiness can be cleared when dialing addr fails (e.g. a dev
+// server that temporarily closed its port to reload).
+type UpstreamInvalidator interface {
+	InvalidateUpstream(domain, addr string)
+}
+
 var (
 	// ErrUnknownDomain is returned by a Router for a Domain nothing is
 	// served at.

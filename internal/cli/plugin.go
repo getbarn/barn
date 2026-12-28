@@ -137,7 +137,11 @@ func printPlugin(w io.Writer, res api.AddPluginResponse) {
 		fmt.Fprintf(w, "  adds the command `barn %s %s`: %s\n", p.Name, c.Name, c.Summary)
 	}
 	for _, e := range p.Engines {
-		fmt.Fprintf(w, "  adds the Engine %s, image %s, port %d\n", e.Name, e.Image, e.Port)
+		if e.HostNetwork {
+			fmt.Fprintf(w, "  adds the Engine %s, image %s, port %d (host network: container shares host network namespace)\n", e.Name, e.Image, e.Port)
+		} else {
+			fmt.Fprintf(w, "  adds the Engine %s, image %s, port %d\n", e.Name, e.Image, e.Port)
+		}
 	}
 	for _, g := range p.Generators {
 		fmt.Fprintf(w, "  adds the Generator %s, run with `barn generate %s`\n", g, p.Name)

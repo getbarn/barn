@@ -93,3 +93,11 @@ func (e *Discovered) Exec(ctx context.Context, name string, cmd []string) (Outpu
 	e.forget(d, err)
 	return out, err
 }
+
+func (e *Discovered) SupportsHostNetwork(ctx context.Context) bool {
+	d, err := e.get(ctx)
+	if err != nil {
+		return false
+	}
+	return d.SupportsHostNetwork(ctx)
+}

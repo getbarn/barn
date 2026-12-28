@@ -2,8 +2,10 @@ package e2e
 
 import (
 	"context"
+	"net"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -38,6 +40,16 @@ func TestPostgresDatabasesOnARealContainerEngine(t *testing.T) {
 
 				d.MustRunCLI(repo.Dir, "link", "--yes")
 				d.MustRunCLI(repo.Dir, "worktree", "ready")
+				// TCP authentication must enforce passwords (never trust).
+				if bad, err := pgwire.Connect(context.Background(), pgwire.Config{
+					Addr:     net.JoinHostPort(d.ServiceHost(), strconv.Itoa(port)),
+					User:     pinnedPluginUser,
+					Password: "wrong-password",
+					Database: db,
+				}); err == nil {
+					bad.Close()
+					t.Fatal("Postgres accepted a wrong TCP password")
+				}
 				worker := dialPostgres(t, d, port, db)
 				pgExec(t, worker, "CREATE TABLE notes (body text)")
 				pgExec(t, worker, "INSERT INTO notes VALUES ('main-data')")

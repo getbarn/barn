@@ -43,6 +43,10 @@ func readEngines(fsys fs.FS, dir string, m Manifest) ([]*engine.Manifest, error)
 		if err != nil {
 			return nil, err
 		}
+		if req := e.RequiresAPIVersion(); m.APIVersion < req {
+			return nil, fmt.Errorf("%s: Engine %s uses Plugin API %d features (such as host_network or wire-level postgres/mysql probes), "+
+				"so plugin.json must set api_version to %d (not %d)", file, e.Name, req, req, m.APIVersion)
+		}
 		for _, other := range engines {
 			if other.Name == e.Name {
 				return nil, fmt.Errorf("Plugin %s adds the Engine %s twice", m.Name, e.Name)

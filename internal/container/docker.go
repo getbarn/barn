@@ -14,7 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +38,10 @@ type Docker struct {
 
 	once sync.Once
 	http *http.Client
+
+	hostNetMu    sync.Mutex
+	hostNetKnown bool
+	hostNetOK    bool
 }
 
 // NewDocker returns the engine whose API listens on the Unix socket at path.
@@ -120,6 +124,110 @@ func (e *Docker) do(ctx context.Context, method, path string, query url.Values, 
 // Ping checks that the engine answers.
 func (e *Docker) Ping(ctx context.Context) error {
 	return e.do(ctx, http.MethodGet, "/_ping", nil, nil, nil)
+}
+
+type engineInfo struct {
+	OperatingSystem string   `json:"OperatingSystem"`
+	OSType          string   `json:"OSType"`
+	ServerVersion   string   `json:"ServerVersion"`
+	SecurityOptions []string `json:"SecurityOptions"`
+}
+
+type engineVersion struct {
+	Components []struct {
+		Name string `json:"Name"`
+	} `json:"Components"`
+}
+
+// SupportsHostNetwork reports whether containers started with
+// NetworkMode: "host" share Barn's host loopback namespace.
+func (e *Docker) SupportsHostNetwork(ctx context.Context) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	e.hostNetMu.Lock()
+	if e.hostNetKnown {
+		ok := e.hostNetOK
+		e.hostNetMu.Unlock()
+		return ok
+	}
+	e.hostNetMu.Unlock()
+
+	var info engineInfo
+	if err := e.do(ctx, http.MethodGet, "/info", nil, nil, &info); err != nil {
+		return false
+	}
+	var ver engineVersion
+	_ = e.do(ctx, http.MethodGet, "/version", nil, nil, &ver)
+
+	ok := supportsHostNetworkInfo(runtime.GOOS, info, ver)
+	e.hostNetMu.Lock()
+	e.hostNetKnown = true
+	e.hostNetOK = ok
+	e.hostNetMu.Unlock()
+	return ok
+}
+
+func supportsHostNetworkInfo(goos string, info engineInfo, ver engineVersion) bool {
+	if goos != "linux" {
+		return false
+	}
+	if strings.Contains(strings.ToLower(info.OperatingSystem), "docker desktop") {
+		return false
+	}
+	if info.OSType != "" && strings.ToLower(info.OSType) != "linux" {
+		return false
+	}
+	isPodman := false
+	for _, c := range ver.Components {
+		if strings.Contains(strings.ToLower(c.Name), "podman") {
+			isPodman = true
+			break
+		}
+	}
+	if isPodman {
+		return true
+	}
+	rootless := false
+	for _, opt := range info.SecurityOptions {
+		if strings.Contains(strings.ToLower(opt), "rootless") {
+			rootless = true
+			break
+		}
+	}
+	if rootless {
+		// Rootless Docker before 29.5 runs --network=host inside RootlessKit's
+		// network namespace rather than the host loopback namespace.
+		major, minor, ok := parseMajorMinor(info.ServerVersion)
+		if !ok || major < 29 || (major == 29 && minor < 5) {
+			return false
+		}
+	}
+	return true
+}
+
+func parseMajorMinor(v string) (major, minor int, ok bool) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	maj, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, 0, false
+	}
+	minStr := parts[1]
+	for i := 0; i < len(minStr); i++ {
+		if minStr[i] < '0' || minStr[i] > '9' {
+			minStr = minStr[:i]
+			break
+		}
+	}
+	minVal, err := strconv.Atoi(minStr)
+	if err != nil {
+		return 0, 0, false
+	}
+	return maj, minVal, true
 }
 
 func (e *Docker) Pull(ctx context.Context, image string) error {
@@ -231,25 +339,29 @@ const (
 // when changed.
 func specFingerprint(spec Spec) string {
 	b, _ := json.Marshal(struct {
-		Image       string
-		NetworkMode string
-		Host        string
-		HostPort    int
-		HostWebPort int
-		Port        int
-		ExtraPorts  []int
-		Env         []string
-		Cmd         []string
+		Image        string
+		NetworkMode  string
+		Host         string
+		HostPort     int
+		HostWebPort  int
+		Port         int
+		ExtraPorts   []int
+		Volume       string
+		VolumeTarget string
+		Env          []string
+		Cmd          []string
 	}{
-		Image:       spec.Image,
-		NetworkMode: spec.NetworkMode,
-		Host:        spec.Host,
-		HostPort:    spec.HostPort,
-		HostWebPort: spec.HostWebPort,
-		Port:        spec.Port,
-		ExtraPorts:  spec.ExtraPorts,
-		Env:         spec.Env,
-		Cmd:         spec.Cmd,
+		Image:        spec.Image,
+		NetworkMode:  spec.NetworkMode,
+		Host:         spec.Host,
+		HostPort:     spec.HostPort,
+		HostWebPort:  spec.HostWebPort,
+		Port:         spec.Port,
+		ExtraPorts:   spec.ExtraPorts,
+		Volume:       spec.Volume,
+		VolumeTarget: spec.VolumeTarget,
+		Env:          spec.Env,
+		Cmd:          spec.Cmd,
 	})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:16])
@@ -272,17 +384,27 @@ func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
 	pulled := false
 	wantSpec := specFingerprint(spec)
 	if exists && (createdFrom(c) != spec.Image || c.Config.Labels[specLabel] != wantSpec) {
+		isManaged := c.Config.Labels[imageLabel] != "" || c.Config.Labels[specLabel] != "" || c.Config.Labels["dev.getbarn.service"] != ""
+		if !isManaged {
+			return "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
+		}
 		// Created from another image or container spec (flags, network
 		// mode, host port): pull the image first if changed, so the Service
-		// is never without a container for long, then remove the container
-		// (not its named volume) to create it again.
+		// is never without a container for long, then gracefully stop a
+		// running container before removing it (preserving its named volume
+		// cleanly instead of force-killing a live database).
 		if createdFrom(c) != spec.Image {
 			if err := e.Pull(ctx, spec.Image); err != nil {
 				return "", err
 			}
 			pulled = true
 		}
-		err := e.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(spec.Name), url.Values{"force": {"1"}}, nil, nil)
+		if c.State.Running {
+			if err := e.Stop(ctx, spec.Name); err != nil {
+				return "", fmt.Errorf("stopping container %s before recreating it: %w", spec.Name, err)
+			}
+		}
+		err := e.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(spec.Name), nil, nil, nil)
 		if err != nil && !isStatus(err, http.StatusNotFound) {
 			return "", fmt.Errorf("removing container %s to recreate it: %w", spec.Name, err)
 		}
@@ -403,6 +525,9 @@ func (e *Docker) Exec(ctx context.Context, name string, cmd []string) (Output, e
 	err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/exec", nil,
 		map[string]any{"Cmd": cmd, "AttachStdout": true, "AttachStderr": true}, &created)
 	if err != nil {
+		if isStatus(err, http.StatusNotFound) || isStatus(err, http.StatusConflict) {
+			return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name, errors.Join(ErrNotRunning, err))
+		}
 		return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name, err)
 	}
 	body, err := json.Marshal(map[string]any{"Detach": false, "Tty": false})
@@ -422,8 +547,11 @@ func (e *Docker) Exec(ctx context.Context, name string, cmd []string) (Output, e
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name,
-			&apiError{status: resp.StatusCode, message: strings.TrimSpace(string(data))})
+		ae := &apiError{status: resp.StatusCode, message: strings.TrimSpace(string(data))}
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusConflict {
+			return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name, errors.Join(ErrNotRunning, ae))
+		}
+		return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name, ae)
 	}
 	var out Output
 	if err := demux(resp.Body, &out); err != nil {
@@ -457,34 +585,36 @@ func (e *Docker) Exec(ctx context.Context, name string, cmd []string) (Output, e
 
 // demux splits the engine's multiplexed stream into out's Stdout and
 // Stderr: frames of an 8-byte header (stream, three zero bytes, big-endian
-// length) and that many bytes.
+// length) and that many bytes. Payloads are streamed incrementally instead
+// of pre-allocating the advertised header length, so malformed or truncated
+// frames cannot trigger huge allocations.
 func demux(r io.Reader, out *Output) error {
 	br := bufio.NewReader(r)
+	var stdout, stderr bytes.Buffer
 	var head [8]byte
 	for {
 		if _, err := io.ReadFull(br, head[:]); err != nil {
 			if err == io.EOF {
+				out.Stdout = stdout.Bytes()
+				out.Stderr = stderr.Bytes()
 				return nil
 			}
 			return err
 		}
 		n := int64(binary.BigEndian.Uint32(head[4:]))
-		var dst *[]byte
+		var dst io.Writer
 		switch head[0] {
 		case 1:
-			dst = &out.Stdout
+			dst = &stdout
 		case 2:
-			dst = &out.Stderr
+			dst = &stderr
 		default:
-			if _, err := io.CopyN(io.Discard, br, n); err != nil {
-				return err
-			}
-			continue
+			dst = io.Discard
 		}
-		start := len(*dst)
-		*dst = slices.Grow(*dst, int(n))[:start+int(n)]
-		if _, err := io.ReadFull(br, (*dst)[start:]); err != nil {
-			*dst = (*dst)[:start]
+		if _, err := io.CopyN(dst, br, n); err != nil {
+			if errors.Is(err, io.EOF) {
+				return io.ErrUnexpectedEOF
+			}
 			return err
 		}
 	}

@@ -332,8 +332,12 @@ func Sequence(steps ...Step) Step {
 }
 
 // Parallel combines independent steps into a single Step that runs them
-// concurrently, cancelling siblings on the first error and reporting the
-// failing sub-step's exact Name and Output. A single step is returned as is.
+// concurrently and reports the first failing sub-step's exact Name and Output.
+// Sibling steps already started are allowed to settle instead of being
+// cancelled mid-flight (container exec commands continue inside the container
+// even if Barn stops waiting, so letting them settle avoids racing a quick
+// setup retry against a still-running database clone). Parent ctx cancellation
+// is still propagated. A single step is returned as is.
 func Parallel(steps ...Step) Step {
 	if len(steps) == 1 {
 		return steps[0]
@@ -343,19 +347,20 @@ func Parallel(steps ...Step) Step {
 		names[i] = s.Name
 	}
 	return Step{Name: strings.Join(names, ", "), Run: func(ctx context.Context, _ io.Writer) error {
-		pctx, cancel := context.WithCancel(ctx)
-		defer cancel()
 		var firstMu sync.Mutex
 		var first *stepFailure
 		var wg sync.WaitGroup
 		for _, s := range steps {
 			wg.Go(func() {
 				out := &tail{}
-				if err := s.Run(pctx, out); err != nil {
+				if err := s.Run(ctx, out); err != nil {
 					firstMu.Lock()
 					if first == nil {
-						first = &stepFailure{step: s.Name, output: out.Lines(), err: err}
-						cancel()
+						if sf, ok := errors.AsType[*stepFailure](err); ok {
+							first = sf
+						} else {
+							first = &stepFailure{step: s.Name, output: out.Lines(), err: err}
+						}
 					}
 					firstMu.Unlock()
 				}

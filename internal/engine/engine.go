@@ -259,6 +259,21 @@ func (m *Manifest) allowedContainerPlaceholders() []string {
 	return []string{"user", "password", "version", "host", "port"}
 }
 
+// RequiresAPIVersion returns the minimum Plugin API version required to run m.
+// API 2 introduced host_network (with {host}/{port}/{web_port} placeholders)
+// and wire-level postgres/mysql readiness probes.
+func (m *Manifest) RequiresAPIVersion() int {
+	if m.HostNetwork {
+		return 2
+	}
+	for _, p := range m.Ready {
+		if p.Kind == Postgres || p.Kind == MySQL {
+			return 2
+		}
+	}
+	return 1
+}
+
 // Variables are the Env Patch template variables each Service gives a
 // Worktree using it: {<engine>_host}, {<engine>_port}, {<engine>_username}
 // (only for Engines with users), {<engine>_password} and

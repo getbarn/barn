@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,27 +29,60 @@ type eventSub struct {
 // connected to GET /v1/events, marshalling each feed once per tick and
 // fanning out changed payloads to all subscribers.
 type eventHub struct {
-	mu      sync.Mutex
-	subs    map[*eventSub]struct{}
-	running bool
-	stop    chan struct{}
-	feeds   [4][]byte
-	wg      sync.WaitGroup
+	mu       sync.Mutex
+	subs     map[*eventSub]struct{}
+	running  bool
+	stopping bool
+	stop     chan struct{}
+	cancel   context.CancelFunc
+	feeds    [4][]byte
+	wg       sync.WaitGroup
 }
 
-func (h *eventHub) wait() {
-	h.wg.Wait()
+func (h *eventHub) stopAndWait(ctx context.Context) {
+	h.mu.Lock()
+	h.stopping = true
+	if h.cancel != nil {
+		h.cancel()
+		h.cancel = nil
+	}
+	if h.stop != nil {
+		close(h.stop)
+		h.stop = nil
+		h.running = false
+	}
+	h.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		h.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // projectList is every Project with its Worktrees' states: the body of
 // GET /v1/projects and of each `projects` event.
 func (d *Daemon) projectList() api.ProjectList {
+	return d.projectListCtx(context.Background())
+}
+
+func (d *Daemon) projectListCtx(ctx context.Context) api.ProjectList {
 	list := api.ProjectList{Projects: []api.Project{}}
 	for _, p := range d.registry.Projects() {
+		if ctx.Err() != nil {
+			return list
+		}
 		ap := d.apiProject(p)
 		ap.Warnings = d.unfetchedWarnings(p.Path)
 		ap.DefaultBranch = d.defaultBranch(p.Path)
 		for i, w := range ap.Worktrees {
+			if ctx.Err() != nil {
+				return list
+			}
 			w = d.withState(w)
 			if !w.Main {
 				w.Merge = d.mergeStatus(p.Path, ap.DefaultBranch, w.Path)
@@ -86,6 +120,10 @@ func (d *Daemon) subscribeEvents() *eventSub {
 	sub := &eventSub{notify: make(chan struct{}, 1)}
 	h := &d.events
 	h.mu.Lock()
+	if h.stopping {
+		h.mu.Unlock()
+		return nil
+	}
 	if h.subs == nil {
 		h.subs = map[*eventSub]struct{}{}
 	}
@@ -94,11 +132,14 @@ func (d *Daemon) subscribeEvents() *eventSub {
 		h.running = true
 		h.feeds = [4][]byte{}
 		stop := make(chan struct{})
+		hubCtx, cancel := context.WithCancel(d.stopping)
 		h.stop = stop
+		h.cancel = cancel
 		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
-			d.runEventHub(stop)
+			defer cancel()
+			d.runEventHub(hubCtx, stop)
 		}()
 	} else {
 		// Current snapshot is already available: wake this subscriber at once.
@@ -112,10 +153,17 @@ func (d *Daemon) subscribeEvents() *eventSub {
 }
 
 func (d *Daemon) unsubscribeEvents(sub *eventSub) {
+	if sub == nil {
+		return
+	}
 	h := &d.events
 	h.mu.Lock()
 	delete(h.subs, sub)
 	if len(h.subs) == 0 && h.running {
+		if h.cancel != nil {
+			h.cancel()
+			h.cancel = nil
+		}
 		close(h.stop)
 		h.stop = nil
 		h.running = false
@@ -124,9 +172,9 @@ func (d *Daemon) unsubscribeEvents(sub *eventSub) {
 	h.mu.Unlock()
 }
 
-func (d *Daemon) runEventHub(stop <-chan struct{}) {
+func (d *Daemon) runEventHub(ctx context.Context, stop <-chan struct{}) {
 	readers := [4]func() any{
-		func() any { return d.projectList() },
+		func() any { return d.projectListCtx(ctx) },
 		func() any { return d.listServices() },
 		func() any { return d.listOrphans() },
 		func() any { return d.daemonInfo() },
@@ -135,9 +183,15 @@ func (d *Daemon) runEventHub(stop <-chan struct{}) {
 	defer tick.Stop()
 	var prev [4][]byte
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		changed := false
 		var next [4][]byte
 		for i, read := range readers {
+			if ctx.Err() != nil {
+				return
+			}
 			b, err := json.Marshal(read())
 			if err != nil {
 				d.log.Error("encoding event", "event", eventFeedNames[i], "err", err)
@@ -149,7 +203,7 @@ func (d *Daemon) runEventHub(stop <-chan struct{}) {
 				changed = true
 			}
 		}
-		if changed {
+		if changed && ctx.Err() == nil {
 			prev = next
 			h := &d.events
 			h.mu.Lock()
@@ -168,6 +222,8 @@ func (d *Daemon) runEventHub(stop <-chan struct{}) {
 		select {
 		case <-tick.C:
 		case <-stop:
+			return
+		case <-ctx.Done():
 			return
 		case <-d.closing:
 			return
@@ -194,6 +250,9 @@ func (d *Daemon) handleEvents(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 
 	sub := d.subscribeEvents()
+	if sub == nil {
+		return
+	}
 	defer d.unsubscribeEvents(sub)
 
 	var last [4][]byte

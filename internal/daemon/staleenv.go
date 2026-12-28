@@ -17,10 +17,19 @@ import (
 	"github.com/getbarn/barn/internal/rootdomain"
 )
 
+const (
+	envRacyWindow   = 2 * time.Second
+	envMaxHashBytes = 64 << 10
+	envCacheLimit   = 256
+)
+
 type envFileMeta struct {
 	exists bool
+	reg    bool
 	size   int64
 	mod    time.Time
+	ctim   time.Time
+	dev    uint64
 	ino    uint64
 	racy   bool
 	hash   [32]byte
@@ -41,38 +50,61 @@ func readCachedEnvFile(path string) (*dotenv.File, bool) {
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			staleEnvCache.Lock()
+			if len(staleEnvCache.byPath) >= envCacheLimit {
+				clear(staleEnvCache.byPath)
+			}
 			staleEnvCache.byPath[path] = cachedEnvFile{}
 			staleEnvCache.Unlock()
 		}
 		return nil, false
 	}
-	var ino uint64
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		ino = uint64(st.Ino)
+	if !fi.Mode().IsRegular() {
+		return nil, false
 	}
-	now := envFileMeta{exists: true, size: fi.Size(), mod: fi.ModTime(), ino: ino}
+	var dev, ino uint64
+	var ctim time.Time
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		dev = uint64(st.Dev)
+		ino = uint64(st.Ino)
+		ctim = time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))
+	}
+	now := envFileMeta{
+		exists: true,
+		reg:    true,
+		size:   fi.Size(),
+		mod:    fi.ModTime(),
+		ctim:   ctim,
+		dev:    dev,
+		ino:    ino,
+	}
 	staleEnvCache.RLock()
 	cached, hit := staleEnvCache.byPath[path]
 	staleEnvCache.RUnlock()
-	if hit && cached.meta.exists && cached.meta.size == now.size &&
-		cached.meta.mod.Equal(now.mod) && cached.meta.ino == now.ino {
+	if hit && cached.meta.exists && cached.meta.reg && cached.meta.size == now.size &&
+		cached.meta.mod.Equal(now.mod) && cached.meta.ctim.Equal(now.ctim) &&
+		cached.meta.dev == now.dev && cached.meta.ino == now.ino {
 		if !cached.meta.racy {
 			return cached.parsed, cached.parsed != nil
 		}
-		if data, err := os.ReadFile(path); err == nil && sha256.Sum256(data) == cached.meta.hash {
-			return cached.parsed, cached.parsed != nil
+		if now.size <= envMaxHashBytes {
+			if data, err := os.ReadFile(path); err == nil && sha256.Sum256(data) == cached.meta.hash {
+				return cached.parsed, cached.parsed != nil
+			}
 		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false
 	}
-	if time.Since(now.mod) < 50*time.Millisecond {
+	if now.size <= envMaxHashBytes && time.Since(now.mod) < envRacyWindow {
 		now.racy = true
 		now.hash = sha256.Sum256(data)
 	}
 	parsed := dotenv.Parse(data)
 	staleEnvCache.Lock()
+	if len(staleEnvCache.byPath) >= envCacheLimit {
+		clear(staleEnvCache.byPath)
+	}
 	staleEnvCache.byPath[path] = cachedEnvFile{meta: now, parsed: parsed}
 	staleEnvCache.Unlock()
 	return parsed, true

@@ -3,10 +3,12 @@ package service_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -130,38 +132,51 @@ func TestSteadyStateConnectionsAvoidContainerInspectAndRecoverAfterKill(t *testi
 	mgr.Serve(service.Service{Engine: redisManifest(t), Version: "7", Port: port})
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 
-	ping := func() {
-		t.Helper()
+	ping := func() error {
 		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 		if err != nil {
-			t.Fatalf("dial %s: %v", addr, err)
+			return fmt.Errorf("dial %s: %w", addr, err)
 		}
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(5 * time.Second))
 		io.WriteString(conn, "*1\r\n$4\r\nPING\r\n")
 		line, err := bufio.NewReader(conn).ReadString('\n')
 		if err != nil || line != "+PONG\r\n" {
-			t.Fatalf("PING = %q, %v", line, err)
+			return fmt.Errorf("PING = %q, %v", line, err)
 		}
+		return nil
 	}
 
 	// Warm start.
-	ping()
+	if err := ping(); err != nil {
+		t.Fatal(err)
+	}
 	beforeRunning := eng.runningCalls.Load()
 
 	// 25 concurrent connections must make zero Engine.Running inspect calls.
+	errCh := make(chan error, 25)
 	var wg sync.WaitGroup
 	for range 25 {
-		wg.Go(ping)
+		wg.Go(func() {
+			errCh <- ping()
+		})
 	}
 	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if got := eng.runningCalls.Load() - beforeRunning; got != 0 {
 		t.Fatalf("steady-state connections made %d Engine.Running calls, want 0", got)
 	}
 
 	// Killing the container behind Barn's back recovers on the next connection.
 	eng.Kill("test-fast-redis-7")
-	ping()
+	if err := ping(); err != nil {
+		t.Fatal(err)
+	}
 	if got := eng.startCalls.Load(); got != 2 {
 		t.Fatalf("start calls = %d after kill, want 2", got)
 	}
@@ -434,4 +449,181 @@ func TestHostNetworkProxyAndDirectModeAndNativeWireProbes(t *testing.T) {
 			t.Fatalf("startCalls = %d, want 2", got)
 		}
 	})
+}
+
+type failingExecEngine struct {
+	*containertest.Fake
+	execCalls atomic.Int64
+	execErr   error
+}
+
+func (e *failingExecEngine) Exec(ctx context.Context, name string, cmd []string) (container.Output, error) {
+	e.execCalls.Add(1)
+	if e.execErr != nil {
+		return container.Output{}, e.execErr
+	}
+	return e.Fake.Exec(ctx, name, cmd)
+}
+
+func TestUpdateUnchangedHostNetworkEngineDoesNotStopRunningService(t *testing.T) {
+	t.Parallel()
+	eng := &countingEngine{Fake: containertest.New()}
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-upd-same",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	m := hostNetworkRedisManifest(t)
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: freeTestPort(t)})
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	// Updating with an identical HostNetwork manifest must NOT stop the running
+	// container even though its backend port came from the 15000–19999 pool.
+	if err := mgr.Update(context.Background(), service.Service{Engine: hostNetworkRedisManifest(t), Version: "7"}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	st, ok := mgr.Status("redis:7")
+	if !ok || st.State != service.Running {
+		t.Fatalf("status after unchanged Update = %+v, ok=%v; want Running", st, ok)
+	}
+	if !eng.IsRunning("test-upd-same-redis-7") {
+		t.Fatal("container was stopped by unchanged Update")
+	}
+}
+
+func TestHostNetworkBridgeFallback(t *testing.T) {
+	t.Parallel()
+	fake := containertest.New()
+	fake.SetHostNetworkSupport(false)
+	var seenSpec container.Spec
+	eng := &recordingStartEngine{Fake: fake, onStart: func(s container.Spec) { seenSpec = s }}
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-bridge-fb",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: hostNetworkRedisManifest(t), Version: "7", Port: freeTestPort(t)})
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up with bridge fallback: %v", err)
+	}
+	if seenSpec.NetworkMode != "" {
+		t.Fatalf("NetworkMode = %q, want empty (bridge fallback)", seenSpec.NetworkMode)
+	}
+	if !strings.Contains(strings.Join(seenSpec.Cmd, " "), "--bind 0.0.0.0 --port 6379") {
+		t.Fatalf("bridge fallback Cmd = %q, want 0.0.0.0 and standard port 6379", seenSpec.Cmd)
+	}
+}
+
+type recordingStartEngine struct {
+	*containertest.Fake
+	onStart func(container.Spec)
+}
+
+func (e *recordingStartEngine) Start(ctx context.Context, spec container.Spec) (string, error) {
+	if e.onStart != nil {
+		e.onStart(spec)
+	}
+	return e.Fake.Start(ctx, spec)
+}
+
+func TestExecOnlyRetriesErrNotRunning(t *testing.T) {
+	t.Parallel()
+	eng := &failingExecEngine{Fake: containertest.New()}
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-exec-retry",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: redisManifest(t), Version: "7", Port: freeTestPort(t)})
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+
+	// Ambiguous post-start error (not ErrNotRunning) must NOT be retried.
+	eng.execErr = errors.New("stream truncated after exec started")
+	if _, err := mgr.Exec(context.Background(), "redis:7", []string{"true"}); err == nil {
+		t.Fatal("Exec succeeded unexpectedly")
+	}
+	if got := eng.execCalls.Load(); got != 1 {
+		t.Fatalf("post-start error execCalls = %d, want 1 (no retry)", got)
+	}
+
+	// Container stopped behind Barn's back returns ErrNotRunning -> restarted and retried once.
+	eng.execErr = nil
+	eng.execCalls.Store(0)
+	eng.Kill("test-exec-retry-redis-7")
+	if _, err := mgr.Exec(context.Background(), "redis:7", []string{"true"}); err != nil {
+		t.Fatalf("Exec after Kill: %v", err)
+	}
+	if got := eng.execCalls.Load(); got != 2 {
+		t.Fatalf("ErrNotRunning execCalls = %d, want 2 (1 initial + 1 retry)", got)
+	}
+}
+
+func TestDirectModeFailedStartRestoresListenerAndPreservesError(t *testing.T) {
+	t.Parallel()
+	eng := containertest.New()
+	// Serve an image whose readiness probe will never pass so waitReady times out
+	// while the fake container is still holding Service.Port.
+	eng.Serve("docker.io/library/slowdb", func(ln net.Listener, _ container.Spec, _ *containertest.Volume) {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	})
+	m, err := engine.Parse("slowdb.toml", []byte(`
+name = "slowdb"
+default_version = "1"
+image = "docker.io/library/slowdb"
+port = 6379
+host_network = true
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTestPort(t)
+	mgr := service.New(service.Options{
+		Engine:       eng,
+		Clock:        clock.Real(),
+		Hosts:        []string{"127.0.0.1"},
+		Prefix:       "test-direct-fail",
+		Proxy:        func() bool { return false },
+		StartTimeout: 150 * time.Millisecond,
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: m, Version: "1", Port: port})
+	err = mgr.Up(context.Background(), "slowdb:1")
+	if err == nil {
+		t.Fatal("Up succeeded unexpectedly")
+	}
+	if eng.IsRunning("test-direct-fail-slowdb-1") {
+		t.Fatal("failed direct-mode container was left running")
+	}
+	st, ok := mgr.Status("slowdb:1")
+	if !ok || !strings.Contains(st.Error, "wasn't ready") {
+		t.Fatalf("status error = %q, want readiness error preserved", st.Error)
+	}
+	// Wake-up listener must be bound again on port (not left un-listened).
+	conn, derr := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
+	if derr != nil {
+		t.Fatalf("wake-up listener not restored after failed direct start: %v", derr)
+	}
+	conn.Close()
 }

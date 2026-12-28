@@ -230,6 +230,7 @@ func (d *Daemon) controlServices(ctx context.Context, action string, req api.Ser
 		return api.ServiceList{}, err
 	}
 	statuses := make([]api.Service, len(names))
+	hasStatus := make([]bool, len(names))
 	errs := make([]error, len(names))
 	var wg sync.WaitGroup
 	for i, name := range names {
@@ -239,12 +240,22 @@ func (d *Daemon) controlServices(ctx context.Context, action string, req api.Ser
 			} else {
 				errs[i] = d.services.Down(ctx, name)
 			}
-			st, _ := d.services.Status(name)
-			statuses[i] = apiService(st)
+			st, ok := d.services.Status(name)
+			if ok && st.Engine != nil {
+				statuses[i] = apiService(st)
+				hasStatus[i] = true
+			} else if errs[i] == nil {
+				errs[i] = fmt.Errorf("Service %s is no longer served", name)
+			}
 		})
 	}
 	wg.Wait()
-	list := api.ServiceList{Services: statuses}
+	list := api.ServiceList{Services: make([]api.Service, 0, len(names))}
+	for i, ok := range hasStatus {
+		if ok {
+			list.Services = append(list.Services, statuses[i])
+		}
+	}
 	var failed []string
 	for _, err := range errs {
 		if err != nil {

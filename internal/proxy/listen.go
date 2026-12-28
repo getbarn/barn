@@ -36,7 +36,7 @@ func newFanIn(primary, loopback net.Listener) *fanIn {
 		primaryIP:  listenerIP(primary),
 		loopback:   loopback,
 		loopbackIP: listenerIP(loopback),
-		conns:      make(chan net.Conn, 64),
+		conns:      make(chan net.Conn),
 		closed:     make(chan struct{}),
 		extra:      map[netip.Addr]net.Listener{},
 	}
@@ -110,10 +110,15 @@ func (f *fanIn) acceptFrom(ln net.Listener) {
 
 func (f *fanIn) Accept() (net.Conn, error) {
 	select {
-	case conn := <-f.conns:
-		return conn, nil
 	case <-f.closed:
 		return nil, net.ErrClosed
+	default:
+	}
+	select {
+	case <-f.closed:
+		return nil, net.ErrClosed
+	case conn := <-f.conns:
+		return conn, nil
 	}
 }
 

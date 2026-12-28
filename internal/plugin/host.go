@@ -474,17 +474,25 @@ func (h *Host) resolveDir(dir string, assumed []*engine.Manifest, found []runtim
 	record(filepath.Join(dir, ".git"))
 
 	res, err := h.resolveDirUncached(dir, nil, nil, cat, deps)
-	h.cacheMu.Lock()
-	h.resolvedCache[dir] = resolvedEntry{
-		hostGen: hostGen,
-		catalog: cat,
-		res:     cloneResolved(res),
-		err:     err,
-		deps:    deps,
-	}
-	h.cacheMu.Unlock()
 	if err != nil {
+		// Don't cache errors so transient filesystem/permission fixes take
+		// effect immediately on the next resolve.
 		return recipe.Resolved{}, err
+	}
+	// Verify every observed dependency still matches before publishing to the
+	// cache so a concurrent write mid-resolution isn't recorded as current.
+	if unchanged(deps) {
+		h.cacheMu.Lock()
+		if len(h.resolvedCache) >= 256 {
+			clear(h.resolvedCache)
+		}
+		h.resolvedCache[dir] = resolvedEntry{
+			hostGen: hostGen,
+			catalog: cat,
+			res:     cloneResolved(res),
+			deps:    deps,
+		}
+		h.cacheMu.Unlock()
 	}
 	if found != nil {
 		res.RuntimeWarnings = runtimes.Check(dir, found, res.Database.Engine)
@@ -578,7 +586,7 @@ func (h *Host) fetchableEngines(cat *catalog.Catalog) []string {
 		if _, installed := h.plugins[p.Name]; installed {
 			continue
 		}
-		if releases := cat.Releases(p.Name, APIVersion); len(releases) > 0 {
+		if releases := cat.ReleasesInRange(p.Name, MinAPIVersion, APIVersion); len(releases) > 0 {
 			engines = append(engines, releases[0].Engines...)
 		}
 	}
@@ -595,7 +603,13 @@ func (h *Host) call(p Plugin, what string, req request, dir string, res any) err
 func (h *Host) callTracked(p Plugin, what string, req request, dir string, res any, reads map[string]fileState) error {
 	out, depReads, err := h.runtime.callTracked(p, req, dir)
 	if reads != nil {
-		maps.Copy(reads, depReads)
+		// Preserve earlier observations so a later read during the same
+		// resolution cannot overwrite an older state and hide a mid-resolve edit.
+		for k, v := range depReads {
+			if _, exists := reads[k]; !exists {
+				reads[k] = v
+			}
+		}
 	}
 	return decode(what, out, err, res)
 }

@@ -243,3 +243,36 @@ func TestPlainHTTPOnlyRedirectsLocalhostNames(t *testing.T) {
 		t.Fatalf("status for example.com = %d, want 404", res.StatusCode)
 	}
 }
+
+func TestProxyWaitsThroughSelfRestartingProcessInsteadOf502(t *testing.T) {
+	t.Parallel()
+	d := testkit.StartDaemon(t)
+	server := testkit.TestServer(t)
+	reloadFile := filepath.Join(t.TempDir(), "reload")
+	repo := gitfixture.New(t, "serve-reload").
+		WriteFile("barn.toml", processConfig(server+" --name web --reload-when "+reloadFile+" --reload-gap 400ms")).
+		Commit("reloading dev server")
+	d.MustRunCLI(repo.Dir, "link")
+
+	first := d.GetServer("https://serve-reload.localhost/one")
+	if first.Name != "web" || first.Path != "/one" {
+		t.Fatalf("first request = %+v", first)
+	}
+	// Trigger an in-process listener reload (closes the port for 400ms without
+	// exiting, like php artisan serve / nodemon / Vite reloading config) and
+	// wait until the listener is definitely closed before sending the next request.
+	if err := os.WriteFile(reloadFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(reloadFile + ".closed"); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	second := d.GetServer("https://serve-reload.localhost/two")
+	if second.Name != "web" || second.Path != "/two" {
+		t.Fatalf("request during server reload = %+v", second)
+	}
+}

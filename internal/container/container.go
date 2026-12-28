@@ -95,5 +95,18 @@ func Repository(image string) string {
 	return image
 }
 
+// HostNetworkSupport is optionally implemented by an Engine to report
+// whether --network=host containers share Barn's host loopback namespace.
+// Native Linux Docker, Rootless Docker >= 29.5, and Linux Podman do;
+// Docker Desktop (including WSL2) and older Rootless Docker do not, so Barn
+// falls back to bridge port publishing there.
+type HostNetworkSupport interface {
+	SupportsHostNetwork(ctx context.Context) bool
+}
+
 // ErrUnavailable means no container engine could be reached.
 var ErrUnavailable = errors.New("no container engine is available")
+
+// ErrNotRunning means the container does not exist or is not running, so an
+// Exec command definitely never started.
+var ErrNotRunning = errors.New("container is not running")

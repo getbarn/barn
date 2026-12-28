@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -394,6 +393,20 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 	timeout := cmp.Or(cfg.StartTimeout, StartTimeout)
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
+	if !d.serviceProxy() && len(cfg.Services) > 0 {
+		// In direct mode, warm Services before starting Worktree processes so
+		// the container owns its port before the app or queue worker connects,
+		// avoiding the wake-up listener handoff window.
+		var wg sync.WaitGroup
+		for _, svc := range cfg.Services {
+			wg.Go(func() {
+				if err := d.services.Up(ctx, svc.Name()); err != nil && s.ctx.Err() == nil {
+					d.log.Warn("warming direct Service for Worktree", "service", svc.Name(), "err", err)
+				}
+			})
+		}
+		wg.Wait()
+	}
 	for _, spec := range d.specs(s, cfg, started) {
 		if _, err := d.startProcess(s, spec, true); err != nil {
 			d.stopProcesses(s, st.lazy)
@@ -405,20 +418,6 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 	if err == nil {
 		d.waitForRouted(ctx, s, st, started)
 		st.release = d.useServices(cfg.Services)
-		if !d.serviceProxy() && len(cfg.Services) > 0 {
-			svcs := slices.Clone(cfg.Services)
-			d.background(func() {
-				var wg sync.WaitGroup
-				for _, svc := range svcs {
-					wg.Go(func() {
-						if err := d.services.Up(s.ctx, svc.Name()); err != nil && s.ctx.Err() == nil {
-							d.log.Warn("warming direct Service for Worktree", "service", svc.Name(), "err", err)
-						}
-					})
-				}
-				wg.Wait()
-			})
-		}
 		return primary, nil
 	}
 	// The start failed: stop what it started, so a later start begins
@@ -617,6 +616,27 @@ func (r router) StaticDir(domain string) string {
 		process = st.primary
 	}
 	return st.static[process]
+}
+
+// InvalidateUpstream clears cached readiness on the Process serving domain at
+// addr so the next Upstream call probes until it accepts connections again.
+func (r router) InvalidateUpstream(domain, addr string) {
+	s, process, ok := r.d.route(domain)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	st := s.start
+	s.mu.Unlock()
+	if st == nil || !isDone(st) || st.err != nil {
+		return
+	}
+	if process == "" {
+		process = st.primary
+	}
+	if proc, ok := r.d.supervisor.Process(s.group, process); ok {
+		proc.InvalidateReady(addr)
+	}
 }
 
 // RedirectTarget is the Primary Domain of the Worktree whose Domain or

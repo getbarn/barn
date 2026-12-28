@@ -96,7 +96,7 @@ func apiPlugin(p plugin.Plugin) api.Plugin {
 		if image == "" { // it maps its versions to images: show the default one's
 			image, _ = e.ImageRef(e.DefaultVersion)
 		}
-		ap.Engines = append(ap.Engines, api.PluginEngine{Name: e.Name, Image: image, Port: e.Port})
+		ap.Engines = append(ap.Engines, api.PluginEngine{Name: e.Name, Image: image, Port: e.Port, HostNetwork: e.HostNetwork})
 	}
 	for _, g := range p.Generators {
 		ap.Generators = append(ap.Generators, g.Name)

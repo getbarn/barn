@@ -23,12 +23,26 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 	}
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
-	svc.Port = s.Port // it listens there already
-	spec := m.spec(svc)
 	s.mu.Lock()
-	imageChanged := spec.Image != s.spec.Image
-	changed := imageChanged || containerSpecChanged(s.spec, spec)
+	svc.Port = s.Service.Port // it listens there already
+	prev := s.spec
 	running := s.state == Running
+	s.mu.Unlock()
+
+	useHostNet := m.hostNetwork(ctx, svc)
+	var spec container.Spec
+	if useHostNet && prev.NetworkMode == "host" {
+		// Compare using the container's current allocated host/ports so an
+		// unchanged Engine manifest doesn't look different from a running
+		// host-network container whose backend ports came from the pool.
+		spec = m.specFor(svc, true, prev.Host, prev.HostPort, prev.HostWebPort)
+	} else {
+		spec = m.specFor(svc, useHostNet, "", 0, 0)
+	}
+
+	s.mu.Lock()
+	imageChanged := spec.Image != prev.Image
+	changed := imageChanged || containerSpecChanged(prev, spec)
 	s.Service, s.spec = svc, spec
 	s.mu.Unlock()
 	if !changed {
@@ -51,6 +65,13 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 func containerSpecChanged(a, b container.Spec) bool {
 	return a.Image != b.Image ||
 		a.NetworkMode != b.NetworkMode ||
+		a.Host != b.Host ||
+		a.HostPort != b.HostPort ||
+		a.HostWebPort != b.HostWebPort ||
+		a.Port != b.Port ||
+		!slices.Equal(a.ExtraPorts, b.ExtraPorts) ||
+		a.Volume != b.Volume ||
+		a.VolumeTarget != b.VolumeTarget ||
 		!slices.Equal(a.Cmd, b.Cmd) ||
 		!slices.Equal(a.Env, b.Env)
 }

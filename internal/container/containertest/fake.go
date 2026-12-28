@@ -107,14 +107,15 @@ func (v *Volume) List(key string) []string {
 // Fake is a container engine whose containers are in-process servers. It is
 // safe for concurrent use.
 type Fake struct {
-	mu          sync.Mutex
-	servers     map[string]Server         // image repository (without tag) → Server
-	extra       map[string]map[int]Server // image repository → extra port → Server
-	commands    map[string]Command        // image repository → Command
-	containers  map[string]*fakeContainer
-	calls       []string
-	hold        chan struct{} // while non-nil, Start waits for it to close
-	unavailable error
+	mu                 sync.Mutex
+	servers            map[string]Server         // image repository (without tag) → Server
+	extra              map[string]map[int]Server // image repository → extra port → Server
+	commands           map[string]Command        // image repository → Command
+	containers         map[string]*fakeContainer
+	calls              []string
+	hold               chan struct{} // while non-nil, Start waits for it to close
+	unavailable        error
+	disableHostNetwork bool
 }
 
 type fakeContainer struct {
@@ -245,6 +246,21 @@ func (f *Fake) SetUnavailable(err error) {
 	f.unavailable = err
 }
 
+// SetHostNetworkSupport configures whether SupportsHostNetwork returns true
+// (default) or false (simulating Docker Desktop / older Rootless Docker).
+func (f *Fake) SetHostNetworkSupport(supported bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.disableHostNetwork = !supported
+}
+
+// SupportsHostNetwork implements container.HostNetworkSupport.
+func (f *Fake) SupportsHostNetwork(context.Context) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.disableHostNetwork
+}
+
 // Kill stops the named container behind Barn's back, as `docker stop`
 // would.
 func (f *Fake) Kill(name string) {
@@ -357,6 +373,10 @@ func fakeSpecChanged(a, b container.Spec) bool {
 		a.Host != b.Host ||
 		a.HostPort != b.HostPort ||
 		a.HostWebPort != b.HostWebPort ||
+		a.Port != b.Port ||
+		!slices.Equal(a.ExtraPorts, b.ExtraPorts) ||
+		a.Volume != b.Volume ||
+		a.VolumeTarget != b.VolumeTarget ||
 		!slices.Equal(a.Cmd, b.Cmd) ||
 		!slices.Equal(a.Env, b.Env)
 }
@@ -420,7 +440,7 @@ func (f *Fake) Exec(ctx context.Context, name string, cmd []string) (container.O
 	f.mu.Unlock()
 	switch {
 	case !running:
-		return container.Output{}, fmt.Errorf("container %s is not running", name)
+		return container.Output{}, fmt.Errorf("container %s: %w", name, container.ErrNotRunning)
 	case command == nil || len(cmd) == 0:
 		return container.Output{ExitCode: 127, Stderr: fmt.Appendf(nil, "the fake container engine can't run %q in %s\n", cmd, spec.Image)}, nil
 	}

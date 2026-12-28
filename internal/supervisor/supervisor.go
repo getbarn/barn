@@ -310,12 +310,13 @@ type run struct {
 	addr string
 	cmd  *exec.Cmd
 
-	exited  chan struct{} // closed once it has exited and its output is read
-	exitErr error         // why it exited; read only after exited is closed
-
-	readyCh chan struct{} // closed once the run listens on port and accepts TCP connections
+	procDone chan struct{} // closed immediately when cmd.Wait returns, before port release
+	exited   chan struct{} // closed once it has exited and its output is read
+	exitErr  error         // why it exited; read only after exited is closed
 
 	probeMu     sync.Mutex
+	ready       bool
+	readyCh     chan struct{} // closed while ready is true; replaced on InvalidateReady
 	waiters     int
 	probeGen    uint64
 	probeCancel context.CancelFunc
@@ -381,7 +382,7 @@ func (p *Process) startRun() error {
 	if port != 0 {
 		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	}
-	r := &run{port: port, addr: addr, cmd: cmd, exited: make(chan struct{}), readyCh: make(chan struct{})}
+	r := &run{port: port, addr: addr, cmd: cmd, procDone: make(chan struct{}), exited: make(chan struct{}), readyCh: make(chan struct{})}
 	outputRead := make(chan struct{})
 	p.s.readers.Go(func() {
 		defer close(outputRead)
@@ -399,6 +400,9 @@ func (p *Process) startRun() error {
 // unless it was stopped.
 func (p *Process) wait(r *run, outputRead <-chan struct{}) {
 	r.exitErr = r.cmd.Wait()
+	// Mark process terminated before releasing its port so ReadyAddr never
+	// hands out an address whose port is already free for reuse.
+	close(r.procDone)
 	releasePort(r.port)
 	// Its last output goes in before anything reports the exit. A
 	// grandchild still holding the pipe can't hold this up for long.
@@ -517,16 +521,40 @@ func (p *Process) ReadyAddr() (string, bool) {
 		return "", false
 	}
 	select {
-	case <-r.readyCh:
-		select {
-		case <-r.exited:
-			return "", false
-		default:
-			return r.addr, true
-		}
+	case <-r.procDone:
+		return "", false
 	default:
+	}
+	r.probeMu.Lock()
+	ready := r.ready
+	r.probeMu.Unlock()
+	if !ready {
 		return "", false
 	}
+	select {
+	case <-r.procDone:
+		return "", false
+	default:
+		return r.addr, true
+	}
+}
+
+// InvalidateReady clears the cached readiness of the current run if it is
+// serving addr, forcing subsequent requests to probe until the server accepts
+// connections again (e.g. after an in-process dev server reload).
+func (p *Process) InvalidateReady(addr string) {
+	p.mu.Lock()
+	r := p.run
+	p.mu.Unlock()
+	if r == nil || (addr != "" && r.addr != addr) {
+		return
+	}
+	r.probeMu.Lock()
+	if r.ready {
+		r.ready = false
+		r.readyCh = make(chan struct{})
+	}
+	r.probeMu.Unlock()
 }
 
 // WaitUp waits until the Process accepts TCP connections on its port: it
@@ -539,9 +567,10 @@ func (p *Process) WaitUp(ctx context.Context) error {
 }
 
 // WaitAddr waits until the Process accepts TCP connections on its port (see
-// WaitUp) and returns the loopback address of the ready run. Once a run has
-// accepted connections, subsequent calls return its address immediately
-// without re-scanning /proc or opening a probe connection.
+// WaitUp) and returns the loopback address of the ready run. If the run was
+// previously marked ready, WaitAddr verifies the socket still accepts
+// connections and re-probes if a self-restarting dev server temporarily
+// closed its listening socket.
 func (p *Process) WaitAddr(ctx context.Context) (string, error) {
 	p.mu.Lock()
 	r, state := p.run, p.state
@@ -553,32 +582,54 @@ func (p *Process) WaitAddr(ctx context.Context) (string, error) {
 	case r == nil:
 		return "", fmt.Errorf("Process %q is %s", p.spec.Name, state)
 	}
-	// Fast path: this run was already verified listening and hasn't exited.
 	select {
-	case <-r.readyCh:
-		select {
-		case <-r.exited:
-			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
-				p.spec.Name, r.port, r.exitErr)
-		default:
-			return r.addr, nil
-		}
+	case <-r.procDone:
+		<-r.exited
+		return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+			p.spec.Name, r.port, r.exitErr)
 	default:
 	}
 
-	p.beginProbe(r)
+	r.probeMu.Lock()
+	wasReady := r.ready
+	r.probeMu.Unlock()
+	if wasReady {
+		// Quick verification without /proc scan: if the process is still
+		// listening, return at once; if it closed its port to reload, reset
+		// readiness and wait for it to bind again.
+		dctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		var d net.Dialer
+		conn, err := d.DialContext(dctx, "tcp", r.addr)
+		cancel()
+		if err == nil {
+			conn.Close()
+			select {
+			case <-r.procDone:
+				<-r.exited
+				return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+					p.spec.Name, r.port, r.exitErr)
+			default:
+				return r.addr, nil
+			}
+		}
+		p.InvalidateReady(r.addr)
+	}
+
+	readyCh := p.beginProbe(r)
 	defer p.endProbe(r)
 
 	select {
-	case <-r.readyCh:
+	case <-readyCh:
 		select {
-		case <-r.exited:
+		case <-r.procDone:
+			<-r.exited
 			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
 				p.spec.Name, r.port, r.exitErr)
 		default:
 			return r.addr, nil
 		}
-	case <-r.exited:
+	case <-r.procDone:
+		<-r.exited
 		return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
 			p.spec.Name, r.port, r.exitErr)
 	case <-ctx.Done():
@@ -588,24 +639,25 @@ func (p *Process) WaitAddr(ctx context.Context) (string, error) {
 }
 
 // beginProbe ensures a single readiness prober goroutine is active for r
-// while at least one WaitAddr caller is waiting.
-func (p *Process) beginProbe(r *run) {
+// while at least one WaitAddr caller is waiting, returning the readiness
+// channel to wait on.
+func (p *Process) beginProbe(r *run) <-chan struct{} {
 	r.probeMu.Lock()
 	defer r.probeMu.Unlock()
 	r.waiters++
-	select {
-	case <-r.readyCh:
-		return
-	default:
+	ch := r.readyCh
+	if r.ready {
+		return ch
 	}
 	if r.probeCancel != nil {
-		return
+		return ch
 	}
 	probeCtx, cancel := context.WithCancel(context.Background())
 	r.probeGen++
 	gen := r.probeGen
 	r.probeCancel = cancel
-	go p.probeReady(probeCtx, r, gen)
+	go p.probeReady(probeCtx, r, gen, ch)
+	return ch
 }
 
 // endProbe decrements the waiter count for r and cancels its prober if no
@@ -621,8 +673,8 @@ func (p *Process) endProbe(r *run) {
 }
 
 // probeReady polls until r's process group listens on r.port and accepts a
-// TCP connection, closing r.readyCh once it does.
-func (p *Process) probeReady(ctx context.Context, r *run, gen uint64) {
+// TCP connection, closing ch and marking r ready once it does.
+func (p *Process) probeReady(ctx context.Context, r *run, gen uint64, ch chan struct{}) {
 	defer func() {
 		r.probeMu.Lock()
 		if r.probeGen == gen && r.probeCancel != nil {
@@ -649,17 +701,20 @@ func (p *Process) probeReady(ctx context.Context, r *run, gen uint64) {
 			if err == nil {
 				conn.Close()
 				r.probeMu.Lock()
-				select {
-				case <-r.readyCh:
-				default:
-					close(r.readyCh)
+				if r.readyCh == ch {
+					r.ready = true
+					select {
+					case <-ch:
+					default:
+						close(ch)
+					}
 				}
 				r.probeMu.Unlock()
 				return
 			}
 		}
 		select {
-		case <-r.exited:
+		case <-r.procDone:
 			return
 		case <-ctx.Done():
 			return

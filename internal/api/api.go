@@ -895,6 +895,9 @@ type PluginEngine struct {
 	// Port is its standard port, which a Service at its default version
 	// listens on.
 	Port int `json:"port"`
+	// HostNetwork is true when the Engine requests --network=host so its
+	// container shares the host network namespace.
+	HostNetwork bool `json:"hostNetwork,omitempty"`
 }
 
 // PluginEffect is a kind of effect a Plugin may return.

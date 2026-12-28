@@ -55,11 +55,19 @@ type Global struct {
 	Warnings []string `toml:"-"`
 }
 
+const (
+	globalRacyWindow   = 2 * time.Second
+	globalMaxHashBytes = 64 << 10
+)
+
 type globalFileState struct {
 	exists bool
 	dir    bool
+	reg    bool
 	size   int64
 	mod    time.Time
+	ctim   time.Time
+	dev    uint64
 	ino    uint64
 	racy   bool
 	hash   [32]byte
@@ -84,15 +92,21 @@ func statGlobal(path string) (globalFileState, bool) {
 		}
 		return globalFileState{}, false
 	}
-	var ino uint64
+	var dev, ino uint64
+	var ctim time.Time
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		dev = uint64(st.Dev)
 		ino = uint64(st.Ino)
+		ctim = time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))
 	}
 	return globalFileState{
 		exists: true,
 		dir:    fi.IsDir(),
+		reg:    fi.Mode().IsRegular(),
 		size:   fi.Size(),
 		mod:    fi.ModTime(),
+		ctim:   ctim,
+		dev:    dev,
 		ino:    ino,
 	}, true
 }
@@ -138,13 +152,16 @@ func LoadGlobal(path string) (Global, error) {
 		cached, hit := globalCache.byPath[path]
 		globalCache.RUnlock()
 		if hit && cached.state.exists == nowState.exists && cached.state.dir == nowState.dir &&
-			cached.state.size == nowState.size && cached.state.mod.Equal(nowState.mod) &&
-			cached.state.ino == nowState.ino {
+			cached.state.reg == nowState.reg && cached.state.size == nowState.size &&
+			cached.state.mod.Equal(nowState.mod) && cached.state.ctim.Equal(nowState.ctim) &&
+			cached.state.dev == nowState.dev && cached.state.ino == nowState.ino {
 			if !cached.state.racy {
 				return cloneGlobal(cached.global), cached.err
 			}
-			if data, err := os.ReadFile(path); err == nil && sha256.Sum256(data) == cached.state.hash {
-				return cloneGlobal(cached.global), cached.err
+			if nowState.reg && nowState.size <= globalMaxHashBytes {
+				if data, err := os.ReadFile(path); err == nil && sha256.Sum256(data) == cached.state.hash {
+					return cloneGlobal(cached.global), cached.err
+				}
 			}
 		}
 	}
@@ -158,7 +175,7 @@ func LoadGlobal(path string) (Global, error) {
 	if err != nil {
 		return g, err
 	}
-	if statOK && nowState.exists && !nowState.dir && time.Since(nowState.mod) < 50*time.Millisecond {
+	if statOK && nowState.exists && nowState.reg && nowState.size <= globalMaxHashBytes && time.Since(nowState.mod) < globalRacyWindow {
 		nowState.racy = true
 		nowState.hash = sha256.Sum256(data)
 	}
