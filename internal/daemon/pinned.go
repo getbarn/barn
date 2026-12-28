@@ -53,6 +53,20 @@ func (d *Daemon) updateHandAdded(ctx context.Context, name string, req api.Updat
 	if req.Digest == "" {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeBadRequest, Message: "digest must be the digest of the preview the developer confirmed"}
 	}
+	if !req.AckHostNetwork {
+		oldHostNet := map[string]bool{}
+		for _, e := range was.Engines {
+			if e.HostNetwork {
+				oldHostNet[e.Name] = true
+			}
+		}
+		for _, e := range p.Engines {
+			if e.HostNetwork && !oldHostNet[e.Name] {
+				return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeBadRequest,
+					Message: fmt.Sprintf("updating Plugin %s grants host networking to Engine %s, which your barn CLI did not confirm; upgrade the barn CLI and run `barn plugin update %s` again", name, e.Name, name)}
+			}
+		}
+	}
 	var generated []api.OutOfDateFile
 	if len(was.Generators) > 0 {
 		generated = d.generatedFiles(name)

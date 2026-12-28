@@ -76,6 +76,13 @@ func (d *Daemon) updatePlugins(ctx context.Context, req api.UpdatePluginsRequest
 			return res, &api.Error{Code: api.CodeCatalogChanged, Message: fmt.Sprintf(
 				"the Catalog no longer lists Plugin %s %s with SHA-256 %s; run `barn plugin update` again", u.Name, u.To, u.SHA256)}
 		}
+		want, err := d.previewUpdate(ctx, installed[i], r)
+		if err != nil {
+			return res, err
+		}
+		if err := checkConfirmedCapabilities(u, want); err != nil {
+			return res, err
+		}
 		var generated []api.OutOfDateFile
 		if len(installed[i].Generators) > 0 {
 			generated = d.generatedFiles(u.Name)
@@ -290,6 +297,36 @@ func (d *Daemon) previewUpdate(ctx context.Context, p plugin.Plugin, r catalog.R
 		}
 	}
 	return u, nil
+}
+
+// checkConfirmedCapabilities verifies that a confirmed PluginUpdate explicitly
+// acknowledges every newly added capability computed against the live installed
+// and candidate manifests. This prevents older Barn CLIs (which ignore unknown
+// preview fields like newHostNetworkEngines) from silently approving expanded
+// capabilities.
+func checkConfirmedCapabilities(got, want api.PluginUpdate) error {
+	for _, e := range want.NewEffects {
+		if !slices.ContainsFunc(got.NewEffects, func(g api.PluginEffect) bool { return g.Kind == e.Kind }) {
+			return &api.Error{Code: api.CodeBadRequest, Message: fmt.Sprintf(
+				"updating Plugin %s to %s adds effect %q, which was not confirmed; upgrade the barn CLI and run `barn plugin update` again",
+				want.Name, want.To, e.Kind)}
+		}
+	}
+	for _, h := range want.NewHTTPHosts {
+		if !slices.Contains(got.NewHTTPHosts, h) {
+			return &api.Error{Code: api.CodeBadRequest, Message: fmt.Sprintf(
+				"updating Plugin %s to %s adds HTTP host %q, which was not confirmed; upgrade the barn CLI and run `barn plugin update` again",
+				want.Name, want.To, h)}
+		}
+	}
+	for _, eng := range want.NewHostNetworkEngines {
+		if !slices.Contains(got.NewHostNetworkEngines, eng) {
+			return &api.Error{Code: api.CodeBadRequest, Message: fmt.Sprintf(
+				"updating Plugin %s to %s grants host networking to Engine %s, which your barn CLI did not confirm; upgrade the barn CLI and run `barn plugin update` again",
+				want.Name, want.To, eng)}
+		}
+	}
+	return nil
 }
 
 // releaseOf is the release the Catalog lists for the confirmed update u, if

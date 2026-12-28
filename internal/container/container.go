@@ -104,6 +104,13 @@ type HostNetworkSupport interface {
 	SupportsHostNetwork(ctx context.Context) bool
 }
 
+// SpecChecker is optionally implemented by an Engine to report whether an
+// existing Barn-managed container matches spec's image and runtime config
+// fingerprint (used when adopting a container left running across restarts).
+type SpecChecker interface {
+	SpecMatches(ctx context.Context, spec Spec) (bool, error)
+}
+
 // ErrUnavailable means no container engine could be reached.
 var ErrUnavailable = errors.New("no container engine is available")
 

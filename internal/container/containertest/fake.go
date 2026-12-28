@@ -261,6 +261,20 @@ func (f *Fake) SupportsHostNetwork(context.Context) bool {
 	return !f.disableHostNetwork
 }
 
+// SpecMatches implements container.SpecChecker.
+func (f *Fake) SpecMatches(_ context.Context, spec container.Spec) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unavailable != nil {
+		return false, f.unavailable
+	}
+	c := f.containers[spec.Name]
+	if c == nil {
+		return false, nil
+	}
+	return !fakeSpecChanged(c.spec, spec), nil
+}
+
 // Kill stops the named container behind Barn's back, as `docker stop`
 // would.
 func (f *Fake) Kill(name string) {

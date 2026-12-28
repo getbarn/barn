@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -97,19 +98,31 @@ func (h *routeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, addr)
 	err = next.ServeHTTP(w, r)
-	if err != nil && isDialRefused(err) {
+	if err != nil {
 		if inv, ok := h.router.(UpstreamInvalidator); ok {
-			// A cached-ready Process may have temporarily closed its port to
-			// reload (e.g. nodemon, artisan serve, Vite config reload) or
-			// restarted on a new port: invalidate readiness, wait for it to
-			// accept connections again, and retry before returning 502.
-			inv.InvalidateUpstream(domain, addr)
-			retryAddr, uerr := h.router.Upstream(r.Context(), domain, !isNavigation(r))
-			if uerr != nil {
-				return h.writeUpstreamError(w, domain, uerr)
+			switch {
+			case isDialRefused(err):
+				// A cached-ready Process may have temporarily closed its port to
+				// reload (e.g. nodemon, artisan serve, Vite config reload) or
+				// restarted on a new port: invalidate readiness, wait for it to
+				// accept connections again, and retry before returning 502.
+				inv.InvalidateUpstream(domain, addr)
+				retryAddr, uerr := h.router.Upstream(r.Context(), domain, !isNavigation(r))
+				if uerr != nil {
+					return h.writeUpstreamError(w, domain, uerr)
+				}
+				caddyhttp.SetVar(r.Context(), upstreamVar, retryAddr)
+				return next.ServeHTTP(w, r)
+			case (r.Method == http.MethodGet || r.Method == http.MethodHead) && isUpstreamReset(err):
+				// If Barn just restarted the Process onto a new port while an
+				// idempotent GET/HEAD was hitting the old port's SIGTERM, retry
+				// once ONLY when Upstream now points to a different port.
+				retryAddr, uerr := h.router.Upstream(r.Context(), domain, !isNavigation(r))
+				if uerr == nil && retryAddr != addr {
+					caddyhttp.SetVar(r.Context(), upstreamVar, retryAddr)
+					return next.ServeHTTP(w, r)
+				}
 			}
-			caddyhttp.SetVar(r.Context(), upstreamVar, retryAddr)
-			return next.ServeHTTP(w, r)
 		}
 	}
 	return err
@@ -147,6 +160,10 @@ func isDialRefused(err error) bool {
 	}
 	var opErr *net.OpError
 	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
+func isUpstreamReset(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
 }
 
 // serveStatic serves the file under dir that r asks for, if r is a GET or

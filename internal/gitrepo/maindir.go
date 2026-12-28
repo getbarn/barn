@@ -43,6 +43,10 @@ func resolveFast(dir string) (Checkout, bool) {
 		return Checkout{}, false
 	}
 	eval = filepath.Clean(eval)
+	rootFI, err := os.Stat(eval)
+	if err != nil || !rootFI.IsDir() || !ownedByCurrentUser(rootFI) {
+		return Checkout{}, false
+	}
 	dotGit := filepath.Join(eval, ".git")
 	fi, err := os.Lstat(dotGit)
 	if err != nil {

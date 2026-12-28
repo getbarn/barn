@@ -515,9 +515,9 @@ func (p *Process) Command() string {
 // allocation fast path for requests to an already-started Process.
 func (p *Process) ReadyAddr() (string, bool) {
 	p.mu.Lock()
-	r, state := p.run, p.state
+	r, state, stopped := p.run, p.state, p.stopped
 	p.mu.Unlock()
-	if state != StateRunning || r == nil {
+	if stopped || state != StateRunning || r == nil {
 		return "", false
 	}
 	select {
@@ -701,12 +701,20 @@ func (p *Process) probeReady(ctx context.Context, r *run, gen uint64, ch chan st
 			if err == nil {
 				conn.Close()
 				r.probeMu.Lock()
-				if r.readyCh == ch {
+				if r.probeGen == gen && r.readyCh == ch {
 					r.ready = true
 					select {
 					case <-ch:
 					default:
 						close(ch)
+					}
+					// Retire this prober atomically with publishing readiness so
+					// a concurrent InvalidateReady cannot observe a stale
+					// non-nil probeCancel and skip launching a fresh prober.
+					if r.probeCancel != nil {
+						cancel := r.probeCancel
+						r.probeCancel = nil
+						cancel()
 					}
 				}
 				r.probeMu.Unlock()

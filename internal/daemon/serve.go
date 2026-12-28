@@ -20,6 +20,7 @@ import (
 	"github.com/getbarn/barn/internal/proxy"
 	"github.com/getbarn/barn/internal/recipe"
 	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/service"
 	"github.com/getbarn/barn/internal/supervisor"
 )
 
@@ -194,6 +195,7 @@ func (d *Daemon) startAlways(s *served) {
 			}
 		}
 		d.holdAlwaysServices(s, cfg.Resolved)
+		d.warmDirectServices(s.ctx, cfg.Services)
 		for _, spec := range d.specs(s, cfg, always) {
 			if _, err := d.startProcess(s, spec, false); err != nil {
 				d.log.Error("starting always Process", "project", s.project, "dir", s.dir, "err", err)
@@ -390,23 +392,10 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 		return "", fmt.Errorf("Project %q has no Primary Process: declare one in %s, "+
 			"for example [processes.web] with command = \"…\" and primary = true", s.project, config.FileName)
 	}
+	d.warmDirectServices(s.ctx, cfg.Services)
 	timeout := cmp.Or(cfg.StartTimeout, StartTimeout)
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
-	if !d.serviceProxy() && len(cfg.Services) > 0 {
-		// In direct mode, warm Services before starting Worktree processes so
-		// the container owns its port before the app or queue worker connects,
-		// avoiding the wake-up listener handoff window.
-		var wg sync.WaitGroup
-		for _, svc := range cfg.Services {
-			wg.Go(func() {
-				if err := d.services.Up(ctx, svc.Name()); err != nil && s.ctx.Err() == nil {
-					d.log.Warn("warming direct Service for Worktree", "service", svc.Name(), "err", err)
-				}
-			})
-		}
-		wg.Wait()
-	}
 	for _, spec := range d.specs(s, cfg, started) {
 		if _, err := d.startProcess(s, spec, true); err != nil {
 			d.stopProcesses(s, st.lazy)
@@ -430,6 +419,36 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 			"if it needs longer, raise start_timeout in %s", primary, timeout, config.FileName)
 	}
 	return "", se
+}
+
+// warmDirectServices starts any declared Services that are effectively in
+// direct (service_proxy = false + host_network) mode before Processes launch,
+// using their own StartTimeout budget rather than consuming the Primary
+// Process's start_timeout. Bridge-fallback and proxied Services stay lazy.
+func (d *Daemon) warmDirectServices(ctx context.Context, svcs []service.Ref) {
+	if d.serviceProxy() || len(svcs) == 0 {
+		return
+	}
+	var direct []service.Ref
+	for _, svc := range svcs {
+		if d.services.IsDirect(ctx, svc.Name()) {
+			direct = append(direct, svc)
+		}
+	}
+	if len(direct) == 0 {
+		return
+	}
+	wctx, cancel := context.WithTimeout(ctx, service.DefaultStartTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, svc := range direct {
+		wg.Go(func() {
+			if err := d.services.Up(wctx, svc.Name()); err != nil && ctx.Err() == nil {
+				d.log.Warn("warming direct Service for Worktree", "service", svc.Name(), "err", err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // waitForRouted waits, within ctx, for the other HTTP Processes in started

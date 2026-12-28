@@ -223,8 +223,9 @@ func (d *Daemon) withRelease(ctx context.Context, name string, r catalog.Release
 	if err != nil {
 		return plugin.Plugin{}, err
 	}
-	if m.Name != name || m.Version != r.Version {
-		return plugin.Plugin{}, fmt.Errorf("the release is Plugin %s %s, but the Catalog lists it as %s %s", m.Name, m.Version, name, r.Version)
+	if m.Name != name || m.Version != r.Version || m.APIVersion != r.APIVersion {
+		return plugin.Plugin{}, fmt.Errorf("the release is Plugin %s %s (API %d), but the Catalog lists it as %s %s (API %d)",
+			m.Name, m.Version, m.APIVersion, name, r.Version, r.APIVersion)
 	}
 	return use(tmp)
 }

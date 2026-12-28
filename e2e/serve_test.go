@@ -265,11 +265,16 @@ func TestProxyWaitsThroughSelfRestartingProcessInsteadOf502(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
+	closed := false
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(reloadFile + ".closed"); err == nil {
+			closed = true
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if !closed {
+		t.Fatal("testserver never wrote reload closed marker")
 	}
 	second := d.GetServer("https://serve-reload.localhost/two")
 	if second.Name != "web" || second.Path != "/two" {

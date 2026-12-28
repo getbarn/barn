@@ -86,6 +86,10 @@ type Manifest struct {
 	// Domains are the Service Domains Barn serves the Engine's ports at
 	// (see ServiceDomain); the first one's URL is {<engine>_endpoint}.
 	Domains []ServiceDomain `toml:"domains" json:"domains,omitempty"`
+
+	// hasHostNetworkKey records whether the TOML source explicitly set the
+	// host_network key (even to false), which older Barn API 1 parsers reject.
+	hasHostNetworkKey bool
 }
 
 // The kinds of readiness Probe.
@@ -263,7 +267,7 @@ func (m *Manifest) allowedContainerPlaceholders() []string {
 // API 2 introduced host_network (with {host}/{port}/{web_port} placeholders)
 // and wire-level postgres/mysql readiness probes.
 func (m *Manifest) RequiresAPIVersion() int {
-	if m.HostNetwork {
+	if m.HostNetwork || m.hasHostNetworkKey {
 		return 2
 	}
 	for _, p := range m.Ready {
@@ -368,6 +372,7 @@ func Parse(source string, data []byte) (*Manifest, error) {
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		return nil, fmt.Errorf("%s: unknown key %s", source, undecoded[0])
 	}
+	m.hasHostNetworkKey = md.IsDefined("host_network")
 	if err := m.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}

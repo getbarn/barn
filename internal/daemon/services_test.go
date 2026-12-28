@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -74,6 +75,14 @@ kind = "redis-ping"
 	go func() {
 		unserveDone <- mgr.Unserve(context.Background(), "redis:7")
 	}()
+	// Wait until Unserve has removed the Service from Manager before releasing
+	// Start so Status("redis:7") is deterministically ok=false when Up returns.
+	for {
+		if _, ok := mgr.Status("redis:7"); !ok {
+			break
+		}
+		runtime.Gosched()
+	}
 	release()
 
 	if err := <-unserveDone; err != nil {

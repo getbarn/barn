@@ -180,6 +180,8 @@ func (rt *runtime) call(p Plugin, req request, dir string) ([]byte, error) {
 	return out, err
 }
 
+const runtimeResultLimit = 256
+
 // callTracked is call, also returning the file states the call depended on.
 // Concurrent cold calls with the same key share a single WASM execution.
 func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[string]fileState, error) {
@@ -201,7 +203,13 @@ func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[s
 		if call, running := rt.inflight[key]; running {
 			rt.mu.Unlock()
 			<-call.done
-			return call.res.out, call.res.reads, call.res.err
+			if call.res.err != nil {
+				return call.res.out, call.res.reads, call.res.err
+			}
+			if unchanged(call.res.reads) {
+				return call.res.out, call.res.reads, nil
+			}
+			continue
 		}
 		call := &inflightCall{done: make(chan struct{})}
 		rt.inflight[key] = call
@@ -210,17 +218,28 @@ func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[s
 		out, runErr := rt.run(p, in, mounts)
 		reads := map[string]fileState{}
 		for _, m := range mounts {
-			maps.Copy(reads, m.recorded())
+			for k, v := range m.recorded() {
+				if _, exists := reads[k]; !exists {
+					reads[k] = v
+				}
+			}
 		}
 		res := result{out: out, err: runErr, reads: reads}
 		call.res = res
 
 		rt.mu.Lock()
 		delete(rt.inflight, key)
-		if rt.results[p.Name] == nil {
-			rt.results[p.Name] = map[string]result{}
+		// Never cache failed executions (such as a transiently missing WASM
+		// module or I/O error) and only publish results whose observed
+		// dependencies still match.
+		if runErr == nil && unchanged(reads) {
+			if rt.results[p.Name] == nil {
+				rt.results[p.Name] = map[string]result{}
+			} else if len(rt.results[p.Name]) >= runtimeResultLimit {
+				clear(rt.results[p.Name])
+			}
+			rt.results[p.Name][key] = res
 		}
-		rt.results[p.Name][key] = res
 		rt.mu.Unlock()
 		close(call.done)
 		return out, reads, runErr

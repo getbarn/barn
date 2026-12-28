@@ -613,17 +613,235 @@ kind = "redis-ping"
 	if err == nil {
 		t.Fatal("Up succeeded unexpectedly")
 	}
-	if eng.IsRunning("test-direct-fail-slowdb-1") {
-		t.Fatal("failed direct-mode container was left running")
+	// A still-initializing container must NOT be killed on StartTimeout/cancel
+	// (preventing broken first-time initdb volumes); Down stops it and restores
+	// the wake-up listener.
+	if !eng.IsRunning("test-direct-fail-slowdb-1") {
+		t.Fatal("still-initializing container was killed on timeout")
 	}
 	st, ok := mgr.Status("slowdb:1")
 	if !ok || !strings.Contains(st.Error, "wasn't ready") {
 		t.Fatalf("status error = %q, want readiness error preserved", st.Error)
 	}
-	// Wake-up listener must be bound again on port (not left un-listened).
+	if err := mgr.Down(context.Background(), "slowdb:1"); err != nil {
+		t.Fatalf("Down: %v", err)
+	}
+	if eng.IsRunning("test-direct-fail-slowdb-1") {
+		t.Fatal("container still running after Down")
+	}
+	// Wake-up listener must be bound again on port after Down.
 	conn, derr := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
 	if derr != nil {
-		t.Fatalf("wake-up listener not restored after failed direct start: %v", derr)
+		t.Fatalf("wake-up listener not restored after Down: %v", derr)
 	}
 	conn.Close()
+}
+
+func TestCancelledInitLeavesContainerRunningAndReusesReservation(t *testing.T) {
+	t.Parallel()
+	eng := &countingEngine{Fake: containertest.New()}
+	var ready atomic.Bool
+	eng.Serve("docker.io/library/initdb", func(ln net.Listener, _ container.Spec, _ *containertest.Volume) {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				if !ready.Load() {
+					return
+				}
+				buf := make([]byte, 64)
+				_, _ = conn.Read(buf)
+				_, _ = io.WriteString(conn, "+PONG\r\n")
+			}(c)
+		}
+	})
+	m, err := engine.Parse("initdb.toml", []byte(`
+name = "initdb"
+default_version = "1"
+image = "docker.io/library/initdb"
+port = 6379
+host_network = true
+data_dir = "/data"
+command = ["initdb", "--bind", "{host}", "--port", "{port}"]
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-cancel-init",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: m, Version: "1", Port: freeTestPort(t)})
+
+	// First Up is cancelled while the container is still initializing.
+	cctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := mgr.Up(cctx, "initdb:1"); err == nil {
+		t.Fatal("cancelled Up succeeded unexpectedly")
+	}
+	if !eng.IsRunning("test-cancel-init-initdb-1") {
+		t.Fatal("cancelled Up killed initializing container")
+	}
+	addrBefore, _, _ := eng.Running(context.Background(), "test-cancel-init-initdb-1", 6379)
+
+	// Container finishes initializing; next Up succeeds reusing the exact same
+	// container and reserved backend port.
+	ready.Store(true)
+	if err := mgr.Up(context.Background(), "initdb:1"); err != nil {
+		t.Fatalf("second Up after init completed: %v", err)
+	}
+	addrAfter, running, err := eng.Running(context.Background(), "test-cancel-init-initdb-1", 6379)
+	if err != nil || !running || addrAfter != addrBefore {
+		t.Fatalf("after recovery: running=%v addr=%q (want %q) err=%v", running, addrAfter, addrBefore, err)
+	}
+}
+
+func TestBridgeFallbackCommandProbeReceivesStandardHostAndPorts(t *testing.T) {
+	t.Parallel()
+	fake := containertest.New()
+	fake.SetHostNetworkSupport(false)
+	var seenProbeCmd []string
+	fake.AnswerCommands("docker.io/library/redis", func(_ context.Context, _ container.Spec, _ *containertest.Volume, cmd []string) container.Output {
+		seenProbeCmd = append([]string(nil), cmd...)
+		return container.Output{ExitCode: 0}
+	})
+	m, err := engine.Parse("cmdprobe.toml", []byte(`
+name = "cmdprobe"
+default_version = "1"
+image = "docker.io/library/redis"
+port = 6379
+web_port = 8025
+host_network = true
+data_dir = "/data"
+command = ["redis-server", "--bind", "{host}", "--port", "{port}"]
+[[ready]]
+kind = "command"
+command = ["check", "{host}", "{port}", "{web_port}"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.ServePort("docker.io/library/redis", 8025, containertest.MailpitWeb)
+	mgr := service.New(service.Options{
+		Engine: fake,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-cmdprobe-fb",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: m, Version: "1", Port: freeTestPort(t)})
+	if err := mgr.Up(context.Background(), "cmdprobe:1"); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	want := []string{"check", "0.0.0.0", "6379", "8025"}
+	if strings.Join(seenProbeCmd, " ") != strings.Join(want, " ") {
+		t.Fatalf("bridge fallback probe cmd = %q, want %q", seenProbeCmd, want)
+	}
+}
+
+type flakyRunningEngine struct {
+	*containertest.Fake
+	failRunning atomic.Bool
+}
+
+func (e *flakyRunningEngine) Running(ctx context.Context, name string, port int) (string, bool, error) {
+	if e.failRunning.Load() {
+		return "", false, errors.New("engine inspect failed")
+	}
+	return e.Fake.Running(ctx, name, port)
+}
+
+func TestWireReadinessRejectsInspectionError(t *testing.T) {
+	t.Parallel()
+	eng := &flakyRunningEngine{Fake: containertest.New()}
+	eng.failRunning.Store(true)
+	mgr := service.New(service.Options{
+		Engine:       eng,
+		Clock:        clock.Real(),
+		Hosts:        []string{"127.0.0.1"},
+		Prefix:       "test-wire-inspect-err",
+		StartTimeout: 150 * time.Millisecond,
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: redisManifest(t), Version: "7", Port: freeTestPort(t)})
+	if err := mgr.Up(context.Background(), "redis:7"); err == nil {
+		t.Fatal("Up succeeded despite Engine.Running failing during wire readiness check")
+	}
+}
+
+func TestAdoptedDirectServicePreservesIPv6CompanionListener(t *testing.T) {
+	t.Parallel()
+	// Check IPv6 loopback availability on this host.
+	v6probe, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	v6probe.Close()
+
+	eng := containertest.New()
+	port := freeTestPort(t)
+	m := hostNetworkRedisManifest(t)
+	// Pre-start a direct container on 127.0.0.1:port before the Manager begins
+	// serving it (simulating daemon restart over an already-running direct Service).
+	spec := container.Spec{
+		Name:         "test-adopt-v6-redis-7",
+		Image:        "docker.io/library/redis:7",
+		Labels:       map[string]string{"dev.getbarn.service": "redis:7"},
+		Port:         6379,
+		NetworkMode:  "host",
+		Host:         "127.0.0.1",
+		HostPort:     port,
+		Volume:       "test-adopt-v6-redis-7",
+		VolumeTarget: "/data",
+		Env:          m.ContainerEnvFor("7", "127.0.0.1", port, 0),
+		Cmd:          m.ContainerCmdFor("7", "127.0.0.1", port, 0),
+	}
+	if _, err := eng.Start(context.Background(), spec); err != nil {
+		t.Fatalf("pre-start container: %v", err)
+	}
+
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1", "::1"},
+		Prefix: "test-adopt-v6",
+		Proxy:  func() bool { return false },
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: port})
+	// Wait for background adoption.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, ok := mgr.Status("redis:7"); ok && st.State == service.Running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st, ok := mgr.Status("redis:7"); !ok || st.State != service.Running {
+		t.Fatalf("adopted status = %+v, want Running", st)
+	}
+	// IPv6 [::1]:port companion listener must forward to the adopted direct container.
+	conn, err := net.DialTimeout("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)), 2*time.Second)
+	if err != nil {
+		t.Fatalf("IPv6 dial to adopted direct Service failed: %v", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	io.WriteString(conn, "*1\r\n$4\r\nPING\r\n")
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || line != "+PONG\r\n" {
+		t.Fatalf("IPv6 PING = %q, %v; want +PONG", line, err)
+	}
 }

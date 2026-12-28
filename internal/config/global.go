@@ -58,6 +58,7 @@ type Global struct {
 const (
 	globalRacyWindow   = 2 * time.Second
 	globalMaxHashBytes = 64 << 10
+	globalCacheLimit   = 256
 )
 
 type globalFileState struct {
@@ -168,6 +169,9 @@ func LoadGlobal(path string) (Global, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		globalCache.Lock()
+		if len(globalCache.byPath) >= globalCacheLimit {
+			clear(globalCache.byPath)
+		}
 		globalCache.byPath[path] = cachedGlobal{state: globalFileState{}}
 		globalCache.Unlock()
 		return g, nil
@@ -180,12 +184,19 @@ func LoadGlobal(path string) (Global, error) {
 		nowState.hash = sha256.Sum256(data)
 	}
 	g, err = parseGlobal(path, data)
+	if err != nil {
+		// Do not cache parse errors so fixes take effect immediately.
+		return g, err
+	}
 	if statOK {
 		globalCache.Lock()
-		globalCache.byPath[path] = cachedGlobal{state: nowState, global: cloneGlobal(g), err: err}
+		if len(globalCache.byPath) >= globalCacheLimit {
+			clear(globalCache.byPath)
+		}
+		globalCache.byPath[path] = cachedGlobal{state: nowState, global: cloneGlobal(g)}
 		globalCache.Unlock()
 	}
-	return g, err
+	return g, nil
 }
 
 func parseGlobal(path string, data []byte) (Global, error) {

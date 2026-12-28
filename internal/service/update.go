@@ -26,7 +26,7 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 	s.mu.Lock()
 	svc.Port = s.Service.Port // it listens there already
 	prev := s.spec
-	running := s.state == Running
+	active := s.state == Running || s.containerActive
 	s.mu.Unlock()
 
 	useHostNet := m.hostNetwork(ctx, svc)
@@ -40,12 +40,12 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 		spec = m.specFor(svc, useHostNet, "", 0, 0)
 	}
 
-	s.mu.Lock()
 	imageChanged := spec.Image != prev.Image
 	changed := imageChanged || containerSpecChanged(prev, spec)
-	s.Service, s.spec = svc, spec
-	s.mu.Unlock()
 	if !changed {
+		s.mu.Lock()
+		s.Service, s.spec = svc, spec
+		s.mu.Unlock()
 		return nil
 	}
 	if imageChanged {
@@ -55,11 +55,18 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 		}
 		m.mu.Unlock()
 	}
-	if !running {
-		return nil
+	if active {
+		m.log.Info("stopping Service to apply updated container spec", "service", s.Name(), "image", spec.Image)
+		if err := s.stopLocked(ctx, Stopped); err != nil {
+			// Leave the previous Service/spec intact so a subsequent update
+			// retry still sees the spec change and stops the container cleanly.
+			return err
+		}
 	}
-	m.log.Info("stopping Service to apply updated container spec", "service", s.Name(), "image", spec.Image)
-	return s.stopLocked(ctx, Stopped)
+	s.mu.Lock()
+	s.Service, s.spec = svc, spec
+	s.mu.Unlock()
+	return nil
 }
 
 func containerSpecChanged(a, b container.Spec) bool {

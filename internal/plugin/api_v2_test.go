@@ -60,4 +60,31 @@ kind = "postgres"
 	if len(p.Engines) != 1 || !p.Engines[0].HostNetwork {
 		t.Fatalf("parsed engines = %+v, want HostNetwork=true", p.Engines)
 	}
+
+	// Explicit host_network = false must still require api_version: 2 because
+	// Barn API 1 rejects the unknown TOML key.
+	falseDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(falseDir, "kv.toml"), []byte(`
+name = "kv"
+default_version = "1"
+image = "docker.io/library/redis"
+port = 6379
+host_network = false
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(falseDir, "plugin.json"), []byte(`{
+		"name": "kv",
+		"version": "1.2.0",
+		"api_version": 1,
+		"engines": ["kv.toml"]
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Inspect(falseDir); err == nil || !strings.Contains(err.Error(), "api_version to 2") {
+		t.Fatalf("Inspect API 1 host_network=false = %v, want api_version 2 error", err)
+	}
 }

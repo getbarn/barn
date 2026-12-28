@@ -190,9 +190,13 @@ func supportsHostNetworkInfo(goos string, info engineInfo, ver engineVersion) bo
 	}
 	rootless := false
 	for _, opt := range info.SecurityOptions {
-		if strings.Contains(strings.ToLower(opt), "rootless") {
+		low := strings.ToLower(opt)
+		if strings.Contains(low, "userns") {
+			// Docker refuses --network=host when userns-remap is enabled.
+			return false
+		}
+		if strings.Contains(low, "rootless") {
 			rootless = true
-			break
 		}
 	}
 	if rootless {
@@ -310,16 +314,50 @@ func hostAddr(c inspected, port int) (string, bool) {
 	return "", false
 }
 
+func isBarnContainer(c inspected, expectedService string) bool {
+	if c.Config.Labels[imageLabel] == "" && c.Config.Labels[specLabel] == "" && c.Config.Labels["dev.getbarn.service"] == "" {
+		return false
+	}
+	if expectedService != "" {
+		if got := c.Config.Labels["dev.getbarn.service"]; got != "" && got != expectedService {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *Docker) Running(ctx context.Context, name string, port int) (string, bool, error) {
 	c, err := e.inspect(ctx, name)
 	if isStatus(err, http.StatusNotFound) {
 		return "", false, nil
 	}
-	if err != nil || !c.State.Running {
+	if err != nil {
 		return "", false, err
+	}
+	if !isBarnContainer(c, "") {
+		return "", false, fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", name)
+	}
+	if !c.State.Running {
+		return "", false, nil
 	}
 	addr, _ := hostAddr(c, port)
 	return addr, true, nil
+}
+
+// SpecMatches reports whether an existing Barn-managed container matches
+// spec's image, Service ownership label, and runtime fingerprint.
+func (e *Docker) SpecMatches(ctx context.Context, spec Spec) (bool, error) {
+	c, err := e.inspect(ctx, spec.Name)
+	if isStatus(err, http.StatusNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !isBarnContainer(c, spec.Labels["dev.getbarn.service"]) {
+		return false, fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
+	}
+	return createdFrom(c) == spec.Image && c.Config.Labels[specLabel] == specFingerprint(spec), nil
 }
 
 // imageLabel records the image a container was created from, as Start was
@@ -383,11 +421,11 @@ func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
 	}
 	pulled := false
 	wantSpec := specFingerprint(spec)
+	wantService := spec.Labels["dev.getbarn.service"]
+	if exists && !isBarnContainer(c, wantService) {
+		return "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
+	}
 	if exists && (createdFrom(c) != spec.Image || c.Config.Labels[specLabel] != wantSpec) {
-		isManaged := c.Config.Labels[imageLabel] != "" || c.Config.Labels[specLabel] != "" || c.Config.Labels["dev.getbarn.service"] != ""
-		if !isManaged {
-			return "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
-		}
 		// Created from another image or container spec (flags, network
 		// mode, host port): pull the image first if changed, so the Service
 		// is never without a container for long, then gracefully stop a
@@ -416,10 +454,22 @@ func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
 				return "", err
 			}
 		}
-		if err := e.create(ctx, spec); err != nil && !isStatus(err, http.StatusConflict) {
+		err := e.create(ctx, spec)
+		if isStatus(err, http.StatusConflict) {
+			// Another creator raced us: reinspect and confirm ownership before
+			// touching the conflicting container.
+			c, err = e.inspect(ctx, spec.Name)
+			if err != nil {
+				return "", fmt.Errorf("inspecting conflicting container %s: %w", spec.Name, err)
+			}
+			if !isBarnContainer(c, wantService) {
+				return "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
+			}
+		} else if err != nil {
 			return "", fmt.Errorf("creating container %s: %w", spec.Name, err)
+		} else {
+			c.State.Running = false
 		}
-		c.State.Running = false
 	}
 	if !c.State.Running {
 		err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(spec.Name)+"/start", nil, nil, nil)
@@ -491,7 +541,20 @@ func (e *Docker) create(ctx context.Context, spec Spec) error {
 }
 
 func (e *Docker) Stop(ctx context.Context, name string) error {
-	err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/stop",
+	c, err := e.inspect(ctx, name)
+	if isStatus(err, http.StatusNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !isBarnContainer(c, "") {
+		return fmt.Errorf("container %s wasn't created by Barn; refusing to stop it", name)
+	}
+	if !c.State.Running {
+		return nil
+	}
+	err = e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/stop",
 		url.Values{"t": {strconv.Itoa(int(StopTimeout.Seconds()))}}, nil, nil)
 	if isStatus(err, http.StatusNotFound) {
 		return nil

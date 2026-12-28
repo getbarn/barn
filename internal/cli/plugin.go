@@ -69,7 +69,7 @@ func runPluginAdd(ctx context.Context, env Env, args []string) error {
 	if err := checkPluginName(preview.Plugin); err != nil {
 		return err
 	}
-	req.Preview, req.Digest = false, preview.Digest
+	req.Preview, req.Digest, req.AckHostNetwork = false, preview.Digest, true
 	if !*yes {
 		printPlugin(env.Stdout, preview)
 		if !confirm(env, "Add it? [y/N] ") {

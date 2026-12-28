@@ -954,6 +954,10 @@ type AddPluginRequest struct {
 	// developer confirmed: if the source has anything else now, such as a
 	// GitHub release replaced since, nothing is added (CodeSourceChanged).
 	Digest string `json:"digest,omitempty"`
+	// AckHostNetwork confirms the client understands and displayed any Engine
+	// host_network capability from the preview; required when adding a Plugin
+	// with a host_network Engine so older CLIs cannot silently approve it.
+	AckHostNetwork bool `json:"ackHostNetwork,omitempty"`
 }
 
 // AddPluginResponse is the Plugin added (or, previewing, that would be).
@@ -978,6 +982,9 @@ type UpdateHandAddedRequest struct {
 	// Digest, required unless previewing, is the Digest of the preview the
 	// developer confirmed, as for AddPluginRequest.
 	Digest string `json:"digest,omitempty"`
+	// AckHostNetwork confirms the client displayed any Engine host_network
+	// capability from the preview.
+	AckHostNetwork bool `json:"ackHostNetwork,omitempty"`
 }
 
 // UpdateHandAddedResponse is the Plugin as updated (or, previewing, as it

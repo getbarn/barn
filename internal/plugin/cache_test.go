@@ -45,6 +45,34 @@ func TestResolveDirCachesAndInvalidatesOnRapidSameSizeRewrite(t *testing.T) {
 	}
 }
 
+func TestRuntimeDoesNotCacheTransientExecutionErrors(t *testing.T) {
+	t.Parallel()
+	rt, err := newRuntime(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.close()
+
+	dir := t.TempDir()
+	// Calling with a missing WASM module fails; the error must NOT be cached
+	// in rt.results (otherwise restoring the module would keep returning the
+	// cached failure permanently).
+	missing := Plugin{
+		Manifest: Manifest{Name: "broken", Version: "1.0.0", APIVersion: 1},
+		Dir:      t.TempDir(),
+		SHA256:   "abc",
+	}
+	if _, _, err := rt.callTracked(missing, request{Call: "recipe", Name: "broken"}, dir); err == nil {
+		t.Fatal("callTracked on missing module succeeded unexpectedly")
+	}
+	rt.mu.Lock()
+	cachedCount := len(rt.results["broken"])
+	rt.mu.Unlock()
+	if cachedCount != 0 {
+		t.Fatalf("rt.results cached %d failed execution(s), want 0", cachedCount)
+	}
+}
+
 func BenchmarkResolveDirCached(b *testing.B) {
 	dir := b.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "barn.toml"), []byte("name = \"shop\"\n[processes.web]\ncommand = \"echo hi\"\nprimary = true\n"), 0o644); err != nil {

@@ -115,6 +115,15 @@ func TestSupportsHostNetworkInfo(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "linux docker userns-remap",
+			goos: "linux",
+			info: engineInfo{OperatingSystem: "Ubuntu 24.04", OSType: "linux", ServerVersion: "28.1.0", SecurityOptions: []string{"name=seccomp", "name=userns"}},
+			ver: engineVersion{Components: []struct {
+				Name string `json:"Name"`
+			}{{Name: "Engine"}}},
+			want: false,
+		},
+		{
 			name: "wsl2 docker desktop",
 			goos: "linux",
 			info: engineInfo{OperatingSystem: "Docker Desktop", OSType: "linux", ServerVersion: "28.0.0"},

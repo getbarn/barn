@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getbarn/barn/internal/api"
 	"github.com/getbarn/barn/internal/daemon"
 	"github.com/getbarn/barn/internal/gitfixture"
 	"github.com/getbarn/barn/internal/testkit"
@@ -161,6 +162,70 @@ kind = "redis-ping"
 		t.Fatalf("declining exited 0:\n%s", res.Output())
 	}
 	assertContains(t, res.Output(), "adds the Engine kv, image docker.io/library/redis, port 6379 (host network: container shares host network namespace)")
+
+	// Simulate an older Barn CLI that ignores hostNetwork and omits AckHostNetwork:
+	// the daemon must refuse the install.
+	preview, err := d.Client().AddPlugin(t.Context(), api.AddPluginRequest{Source: dir, Preview: true})
+	if err != nil {
+		t.Fatalf("preview AddPlugin: %v", err)
+	}
+	if _, err := d.Client().AddPlugin(t.Context(), api.AddPluginRequest{Source: dir, Digest: preview.Digest}); err == nil || !strings.Contains(err.Error(), "host networking") {
+		t.Fatalf("AddPlugin without AckHostNetwork = %v, want host networking confirmation error", err)
+	}
+}
+
+func TestDaemonRejectsCatalogUpdateOmittingNewHostNetworkConfirmation(t *testing.T) {
+	t.Parallel()
+	cat := testkit.NewCatalog(t)
+	v1Dir := t.TempDir()
+	writeFile(t, filepath.Join(v1Dir, "kv.toml"), `
+name = "kv"
+default_version = "1"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+command = ["redis-server"]
+[[ready]]
+kind = "redis-ping"
+`)
+	writeFile(t, filepath.Join(v1Dir, "plugin.json"), `{"name": "kv", "version": "1.0.0", "api_version": 1, "engines": ["kv.toml"]}`)
+	cat.Publish(v1Dir)
+
+	d := catalogDaemon(t, cat)
+	d.MustRunCLI(serviceProject(t, "kv-oldcli", `kv = "1"`, "").Dir, "link", "--yes")
+
+	v2Dir := t.TempDir()
+	writeFile(t, filepath.Join(v2Dir, "kv.toml"), `
+name = "kv"
+default_version = "1"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+command = ["redis-server", "--bind", "{host}", "--port", "{port}"]
+[[ready]]
+kind = "redis-ping"
+`)
+	writeFile(t, filepath.Join(v2Dir, "plugin.json"), `{"name": "kv", "version": "1.1.0", "api_version": 2, "engines": ["kv.toml"]}`)
+	cat.Publish(v2Dir)
+
+	preview, err := d.Client().UpdatePlugins(t.Context(), api.UpdatePluginsRequest{Name: "kv", Preview: true})
+	if err != nil {
+		t.Fatalf("preview UpdatePlugins: %v", err)
+	}
+	if len(preview.Updates) != 1 || !slices.Equal(preview.Updates[0].NewHostNetworkEngines, []string{"kv"}) {
+		t.Fatalf("preview updates = %+v, want NewHostNetworkEngines=[kv]", preview.Updates)
+	}
+	// Simulate an older CLI that dropped the unknown NewHostNetworkEngines field.
+	stripped := preview.Updates[0]
+	stripped.NewHostNetworkEngines = nil
+	if _, err := d.Client().UpdatePlugins(t.Context(), api.UpdatePluginsRequest{Name: "kv", Confirmed: []api.PluginUpdate{stripped}}); err == nil || !strings.Contains(err.Error(), "host networking") {
+		t.Fatalf("UpdatePlugins without NewHostNetworkEngines = %v, want host networking confirmation error", err)
+	}
+	// Confirming with NewHostNetworkEngines succeeds.
+	if _, err := d.Client().UpdatePlugins(t.Context(), api.UpdatePluginsRequest{Name: "kv", Confirmed: preview.Updates}); err != nil {
+		t.Fatalf("UpdatePlugins with NewHostNetworkEngines: %v", err)
+	}
 }
 
 func TestAPluginWithAMalformedDetectionRuleIsRefusedNamingTheRule(t *testing.T) {

@@ -101,3 +101,13 @@ func (e *Discovered) SupportsHostNetwork(ctx context.Context) bool {
 	}
 	return d.SupportsHostNetwork(ctx)
 }
+
+func (e *Discovered) SpecMatches(ctx context.Context, spec Spec) (bool, error) {
+	d, err := e.get(ctx)
+	if err != nil {
+		return false, err
+	}
+	ok, err := d.SpecMatches(ctx, spec)
+	e.forget(d, err)
+	return ok, err
+}

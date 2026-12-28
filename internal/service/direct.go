@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,15 +24,26 @@ const (
 )
 
 // backendPorts tracks ports currently reserved by host-network Services in
-// this process, backed by cross-process flock files in backendPortLockDir so
-// concurrent Service starts (and parallel test daemons) never pick the same
-// backend port before a container binds it.
+// this process, backed by cross-process flock files in a user-private lock
+// directory so concurrent Service starts (and parallel test daemons) never
+// pick the same backend port before a container binds it.
 var backendPorts = struct {
 	sync.Mutex
 	held map[int]*os.File
 }{held: map[int]*os.File{}}
 
-var backendPortLockDir = filepath.Join(os.TempDir(), "barn-service-ports")
+// resolvePortLockDir picks a stable, user-private lock directory independent
+// of TMPDIR: $XDG_RUNTIME_DIR/barn-service-ports first (per-user tmpfs on
+// Linux), then <UserCacheDir>/barn/service-ports, then /tmp/barn-service-ports-<uid>.
+func resolvePortLockDir() string {
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" && filepath.IsAbs(dir) {
+		return filepath.Join(dir, "barn-service-ports")
+	}
+	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
+		return filepath.Join(dir, "barn", "service-ports")
+	}
+	return fmt.Sprintf("/tmp/barn-service-ports-%d", os.Geteuid())
+}
 
 // strictBackendListen binds without SO_REUSEADDR so a port in TIME_WAIT or
 // bound by another loopback process is treated as occupied.
@@ -89,10 +101,11 @@ func reserveSpecificBackendPort(host string, port int, allowInUse bool) (*portRe
 	if backendPorts.held[port] != nil {
 		return nil, false
 	}
-	if err := ensurePortLockDir(); err != nil {
+	dir, err := ensurePortLockDir()
+	if err != nil {
 		return nil, false
 	}
-	lock, err := flockBackendPort(port)
+	lock, err := flockBackendPort(dir, port)
 	if err != nil || lock == nil {
 		return nil, false
 	}
@@ -111,7 +124,8 @@ func reserveSpecificBackendPort(host string, port int, allowInUse bool) (*portRe
 func reserveBackendPort(host, key string, avoid ...int) (*portReservation, error) {
 	backendPorts.Lock()
 	defer backendPorts.Unlock()
-	if err := ensurePortLockDir(); err != nil {
+	dir, err := ensurePortLockDir()
+	if err != nil {
 		return nil, fmt.Errorf("reserving a backend port: %w", err)
 	}
 	span := maxBackendPort - minBackendPort + 1
@@ -124,7 +138,7 @@ func reserveBackendPort(host, key string, avoid ...int) (*portReservation, error
 		if containsPort(avoid, port) || backendPorts.held[port] != nil {
 			continue
 		}
-		lock, err := flockBackendPort(port)
+		lock, err := flockBackendPort(dir, port)
 		if err != nil {
 			lockErr = err
 			continue
@@ -145,18 +159,48 @@ func reserveBackendPort(host, key string, avoid ...int) (*portReservation, error
 	return nil, fmt.Errorf("no free loopback port between %d and %d on %s", minBackendPort, maxBackendPort, host)
 }
 
-func ensurePortLockDir() error {
-	if err := os.MkdirAll(backendPortLockDir, 0o777); err != nil {
-		return err
+func ensurePortLockDir() (string, error) {
+	dir := resolvePortLockDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
 	}
-	_ = os.Chmod(backendPortLockDir, 0o777|os.ModeSticky)
-	return nil
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("lock directory %s is not a real directory", dir)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != uint32(os.Geteuid()) {
+		return "", fmt.Errorf("lock directory %s is not owned by the current user", dir)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return "", fmt.Errorf("securing lock directory %s: %w", dir, err)
+		}
+	}
+	return dir, nil
 }
 
-func flockBackendPort(port int) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(backendPortLockDir, strconv.Itoa(port)), os.O_RDONLY|os.O_CREATE, 0o644)
+func flockBackendPort(dir string, port int) (*os.File, error) {
+	p := filepath.Join(dir, strconv.Itoa(port))
+	// O_NOFOLLOW rejects symlinks and O_NONBLOCK prevents opening a pre-existing
+	// FIFO from blocking while backendPorts.Mutex is held.
+	fd, err := syscall.Open(p, syscall.O_RDONLY|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), p)
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.Mode().IsRegular() || !ok || st.Uid != uint32(os.Geteuid()) {
+		f.Close()
+		return nil, fmt.Errorf("lock file %s is not a user-owned regular file", p)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
@@ -189,6 +233,23 @@ func portFreeStrict(host string, port int) bool {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 	ln, err := strictBackendListen.Listen(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
+// portFreeListener reports whether no other listener currently owns host:port
+// (using standard SO_REUSEADDR so Barn's own held wake-up client connection
+// during a direct-mode handoff does not look like a conflicting listener).
+func portFreeListener(host string, port int) bool {
+	if port <= 0 {
+		return false
+	}
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return false
 	}
@@ -255,8 +316,10 @@ func hasEstablishedTCP(host string, port int) (active bool, ok bool) {
 			if procHasEstablishedAddr(data, v6Targets) {
 				return true, true
 			}
-		} else if len(v4Targets) == 0 {
-			// IPv6-only target failed to inspect /proc/net/tcp6.
+		} else if !errors.Is(err, fs.ErrNotExist) || len(v4Targets) == 0 {
+			// Missing /proc/net/tcp6 on an IPv4-only kernel is fine; any
+			// unexpected read/permission error (or missing tcp6 for an IPv6
+			// target) fails conservatively so an active Service isn't stopped.
 			return false, false
 		}
 	}

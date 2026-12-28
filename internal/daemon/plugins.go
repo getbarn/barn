@@ -61,6 +61,18 @@ func (d *Daemon) addPlugin(ctx context.Context, req api.AddPluginRequest) (api.A
 	if req.Digest == "" {
 		return api.AddPluginResponse{}, &api.Error{Code: api.CodeBadRequest, Message: "digest must be the digest of the preview the developer confirmed"}
 	}
+	if !req.AckHostNetwork {
+		inspected, err := d.plugins.Inspect(src)
+		if err != nil {
+			return api.AddPluginResponse{}, &api.Error{Code: api.CodeInvalidPlugin, Message: err.Error()}
+		}
+		for _, e := range inspected.Engines {
+			if e.HostNetwork {
+				return api.AddPluginResponse{}, &api.Error{Code: api.CodeBadRequest,
+					Message: fmt.Sprintf("Plugin %s requests host networking for Engine %s, which your barn CLI did not confirm; upgrade the barn CLI and run `barn plugin add %s` again", inspected.Name, e.Name, source)}
+			}
+		}
+	}
 	p, old, err := d.plugins.AddPreviewed(src, source, req.Global, req.Digest)
 	if errors.Is(err, plugin.ErrChanged) {
 		return api.AddPluginResponse{}, &api.Error{Code: api.CodeSourceChanged,
