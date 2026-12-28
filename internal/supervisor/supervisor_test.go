@@ -115,6 +115,9 @@ func TestReadyAddrFastPathSkipsReprobing(t *testing.T) {
 	if _, ok := p.ReadyAddr(); ok {
 		t.Fatal("ReadyAddr returned true after InvalidateReady")
 	}
+	if !p.Served() {
+		t.Fatal("Served = false for a run that had accepted connections")
+	}
 
 	// Once procDone closes (before output drains / exited closes), ReadyAddr
 	// must report false immediately and WaitAddr must fail.

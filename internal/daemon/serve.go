@@ -28,6 +28,12 @@ import (
 // when its Worktree starts, unless the Project configures start_timeout.
 const StartTimeout = 60 * time.Second
 
+// ReloadTimeout is how long a request waits for a running Process that
+// stopped accepting connections, such as a dev server restarting itself. It
+// is shorter than StartTimeout: such a server is soon back, or it hit an
+// error and waits for the next file change, and then its output is what helps.
+const ReloadTimeout = 15 * time.Second
+
 // DefaultIdleTimeout is how long a Worktree may go without requests or open
 // connections before it is Idle, unless idle_timeout is configured.
 const DefaultIdleTimeout = 15 * time.Minute
@@ -112,6 +118,9 @@ type startAttempt struct {
 	// static are the static directories of the HTTP Processes that have
 	// one (absolute), by Process name.
 	static map[string]string
+	// timeout is how long a Process gets to accept connections: the
+	// Project's start_timeout, or StartTimeout.
+	timeout time.Duration
 	// release ends the running Worktree's use of its Services (see
 	// services.go), once the start succeeded; nil before.
 	release func()
@@ -395,6 +404,7 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 	}
 	d.warmDirectServices(s.ctx, cfg.Services)
 	timeout := cmp.Or(cfg.StartTimeout, StartTimeout)
+	st.timeout = timeout
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 	for _, spec := range d.specs(s, cfg, started) {
@@ -608,7 +618,11 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		if addr, ok := proc.ReadyAddr(); ok {
 			return addr, nil
 		}
-		wctx, cancel := context.WithTimeout(ctx, StartTimeout)
+		timeout, served := st.timeout, proc.Served()
+		if served {
+			timeout = min(timeout, ReloadTimeout)
+		}
+		wctx, cancel := context.WithTimeout(ctx, timeout)
 		addr, err := proc.WaitAddr(wctx)
 		cancel()
 		if err == nil {
@@ -624,9 +638,22 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		if ctx.Err() != nil {
 			return "", err
 		}
-		// It crashed: restarting, or failed for good.
-		return "", &proxy.StartError{Process: process, Command: proc.Command(),
-			Output: d.lastOutput(s.group, process), Crashed: true, Err: err}
+		se := &proxy.StartError{Process: process, Command: proc.Command(),
+			Output: d.lastOutput(s.group, process), Err: err}
+		if errors.Is(err, context.DeadlineExceeded) {
+			se.Unresponsive = true
+			if served {
+				se.Err = fmt.Errorf("Process %q is still running but stopped accepting connections, "+
+					"and didn't accept them again within %s", process, timeout)
+			} else {
+				se.Err = fmt.Errorf("Process %q is running but did not accept connections within %s; "+
+					"if it needs longer, raise start_timeout in %s", process, timeout, config.FileName)
+			}
+		} else {
+			// Restarting, or failed for good.
+			se.Crashed = true
+		}
+		return "", se
 	}
 	return "", fmt.Errorf("Process %q was stopped", process)
 }

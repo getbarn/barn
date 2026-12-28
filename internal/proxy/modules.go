@@ -109,6 +109,10 @@ func (h *routeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 				// reload (e.g. nodemon, artisan serve, Vite config reload) or
 				// restarted on a new port: invalidate readiness, wait for it to
 				// accept connections again, and retry before returning 502.
+				// The app never got the request (at most a GET that Go itself
+				// had already resent), so any method may be repeated. A client
+				// that gives up on an HTTP/1.1 request with a body during the
+				// wait isn't noticed: Go only sees that once the body is read.
 				inv.InvalidateUpstream(domain, addr)
 				retryAddr, uerr := h.router.Upstream(r.Context(), domain, !isNavigation(r))
 				if uerr != nil {
@@ -158,7 +162,7 @@ func (h *routeHandler) writeUpstreamError(w http.ResponseWriter, domain string, 
 }
 
 // isDialError reports whether reverse_proxy couldn't connect to the Process,
-// so it sent nothing. Caddy's DialError has no Unwrap: errors.Is and
+// even if only on Go's own second attempt at a GET. Caddy's DialError has no Unwrap: errors.Is and
 // errors.As can't see the ECONNREFUSED or *net.OpError inside it.
 func isDialError(err error) bool {
 	_, ok := errors.AsType[reverseproxy.DialError](err)

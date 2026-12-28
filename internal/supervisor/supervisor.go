@@ -320,8 +320,10 @@ type run struct {
 	exited   chan struct{} // closed once it has exited and its output is read
 	exitErr  error         // why it exited; read only after exited is closed
 
-	probeMu     sync.Mutex
-	ready       bool
+	probeMu sync.Mutex
+	ready   bool
+	// served is set once ready has been cleared: it was true before.
+	served      bool
 	readyCh     chan struct{} // closed while ready is true; replaced on InvalidateReady
 	waiters     int
 	probeGen    uint64
@@ -569,10 +571,24 @@ func (p *Process) InvalidateReady(addr string) {
 	}
 	r.probeMu.Lock()
 	if r.ready {
-		r.ready = false
+		r.ready, r.served = false, true
 		r.readyCh = make(chan struct{})
 	}
 	r.probeMu.Unlock()
+}
+
+// Served reports whether the current run has accepted connections before. If
+// it doesn't now, it is a server restarting itself, not one still booting.
+func (p *Process) Served() bool {
+	p.mu.Lock()
+	r := p.run
+	p.mu.Unlock()
+	if r == nil {
+		return false
+	}
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	return r.ready || r.served
 }
 
 // WaitUp waits until the Process accepts TCP connections on its port: it

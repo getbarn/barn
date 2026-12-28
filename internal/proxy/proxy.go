@@ -111,7 +111,7 @@ func (e *PreparationError) Unwrap() error { return e.Err }
 
 // StartError is returned by a Router when a Domain's Primary Process failed
 // to start, or (Crashed) crashed after it had started and is restarting or
-// has failed. The proxy shows it as Barn's error page.
+// has failed, or (Unresponsive) runs but accepts no connections. The proxy shows it as Barn's error page.
 type StartError struct {
 	// Process is the Primary Process's name.
 	Process string
@@ -124,7 +124,10 @@ type StartError struct {
 	TimedOut bool
 	// Crashed is set when the Process had started and has crashed since.
 	Crashed bool
-	Err     error
+	// Unresponsive is set when the Process had started and is still running,
+	// but no longer accepts connections.
+	Unresponsive bool
+	Err          error
 }
 
 func (e *StartError) Error() string { return e.Err.Error() }

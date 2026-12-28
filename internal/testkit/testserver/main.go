@@ -111,10 +111,14 @@ func main() {
 	})
 	if *reloadWhen != "" {
 		reloaded := make(chan struct{})
+		srv := &http.Server{Handler: handler}
 		go func() {
 			for {
 				if _, err := os.Stat(*reloadWhen); err == nil {
-					ln.Close()
+					// Its connections close too, as when a dev server
+					// replaces its worker, so the next request has to
+					// connect again.
+					srv.Close()
 					_ = os.WriteFile(*reloadWhen+".closed", nil, 0o644)
 					close(reloaded)
 					return
@@ -122,7 +126,6 @@ func main() {
 				time.Sleep(10 * time.Millisecond)
 			}
 		}()
-		srv := &http.Server{Handler: handler}
 		_ = srv.Serve(ln)
 		<-reloaded
 		time.Sleep(*reloadGap)

@@ -211,11 +211,14 @@ func TestWarmDirectServicesRegistersNewlyConfiguredService(t *testing.T) {
 		t.Fatal(err)
 	}
 	// redis:6 listens on port/10*100+6 (engine.Manifest.Ports): pick a port
-	// for which that is free, and below the ephemeral ports, which other
-	// tests' listeners take at random.
+	// for which that is free, below the Supervisor's ports (20000 up) and
+	// the ephemeral ones, which other tests take at random.
 	var port int
-	for {
-		port = 1100 + rand.IntN(2000)
+	for try := 0; ; try++ {
+		if try == 100 {
+			t.Fatal("no free port for redis:6")
+		}
+		port = 1100 + rand.IntN(900)
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port/10*100+6)))
 		if err == nil {
 			ln.Close()
