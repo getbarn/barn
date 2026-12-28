@@ -111,6 +111,23 @@ func TestSearchingOpensAWorktreeFromTheKeyboard(t *testing.T) {
 	}
 }
 
+func TestAProjectIsMarkedByItsInitials(t *testing.T) {
+	t.Parallel()
+	b := openDashboard(t, "/")
+	b.run(chromedp.Evaluate[chromedp.Void](`import("/text.js").then((m) => { window.initials = m.initials; }); undefined`))
+	b.until("text.js", `Boolean(window.initials)`)
+	for name, want := range map[string]string{
+		"atlas": "A", "docs-site": "DS", "my_cool.app": "MC", ".dotfiles": "D", "élan": "É",
+	} {
+		if got := b.eval(fmt.Sprintf(`initials(%q)`, name)); got != want {
+			t.Errorf("the initials of %q are %q, want %q", name, got, want)
+		}
+	}
+	if got := b.eval(`document.querySelector(".tile .project-icon").textContent`); got != "S" {
+		t.Errorf("shop is marked %q, want S", got)
+	}
+}
+
 const panelIsOpen = `document.querySelector("#panel").hasAttribute("data-open")`
 
 // peek is the Changes button on a Worktree's tile.

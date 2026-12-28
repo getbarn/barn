@@ -6,7 +6,7 @@ import { onPhone } from "../motion.js";
 import { pluginBadges, pluginLinks } from "../pluginitems.js";
 import { count, shell } from "../text.js";
 import { nameOf, runs, warningsOf } from "../worktrees.js";
-import { button, command, copyable, note, swatch } from "./parts.js";
+import { button, command, copyable, note, projectIcon } from "./parts.js";
 import { commands } from "./worktree.js";
 
 export function projectPanel(dash, p) {
@@ -18,7 +18,7 @@ export function projectPanel(dash, p) {
   return [
     h("header", { "data-k": "head" },
       phone ? h("button", { type: "button", class: "back", "data-act": "shut", "aria-label": "Back to worktrees" }, icon("caret")) : "",
-      h("div", {}, h("h2", {}, p.name), h("p", {}, h("span", { class: "project" }, swatch(dash, p), h("span", {}, "Project")))),
+      h("div", {}, h("h2", {}, p.name), h("p", {}, h("span", { class: "project" }, projectIcon(p), h("span", {}, "Project")))),
       phone ? "" : h("button", { type: "button", class: "icon-btn", "data-act": "shut", "aria-label": "Close (Escape)" }, icon("close"))),
     h("div", { class: "panel-body", "data-k": `project ${p.name}` },
       warnings(p),

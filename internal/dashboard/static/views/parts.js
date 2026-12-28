@@ -3,11 +3,8 @@
 // view only describes the page and never listens to anything itself.
 import { h } from "../dom.js";
 import { glyph, icon } from "../icons.js";
+import { initials } from "../text.js";
 import { broken, nameOf, runs, statusLabels, statusOf } from "../worktrees.js";
-
-// colors is how many Project colours style.css has. Red isn't one of them:
-// red always means something failed.
-const colors = 8;
 
 // button is a button with a label. options: act and id, icon, cls ("primary",
 // "quiet" or "danger"), aria (a longer name for screen readers), busy (the
@@ -22,13 +19,13 @@ export function status(state, label = statusLabels[state]) {
   return h("span", { class: "status", "data-status": state }, glyph(state), h("span", {}, label));
 }
 
-// swatch is the Project's colour, by its place in the list.
-export function swatch(dash, p) {
-  return h("i", { class: "swatch", "data-color": Math.max(0, dash.projects.findIndex((q) => q.name === p.name)) % colors, "aria-hidden": "true" });
+// projectIcon is the Project's initials. It is grey: colour means status.
+export function projectIcon(p) {
+  return h("i", { class: "project-icon", "aria-hidden": "true" }, initials(p.name));
 }
 
-export function projectLabel(dash, p) {
-  return h("span", { class: "project" }, swatch(dash, p), h("span", { title: p.name }, p.name));
+export function projectLabel(p) {
+  return h("span", { class: "project" }, projectIcon(p), h("span", { title: p.name }, p.name));
 }
 
 // appLink opens the Worktree's app in a new tab. A Worktree with no Domain

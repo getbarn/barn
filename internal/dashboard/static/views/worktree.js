@@ -27,7 +27,7 @@ export function worktreePanel(dash, x) {
     h("header", { "data-k": "head" },
       phone ? h("button", { type: "button", class: "back", "data-act": "shut", "aria-label": "Back to worktrees" }, icon("caret")) : "",
       h("div", {}, h("h2", { "data-fit": true }, nameOf(x)),
-        h("p", {}, projectLabel(dash, x.p), phone ? "" : status(statusOf(x.w)))),
+        h("p", {}, projectLabel(x.p), phone ? "" : status(statusOf(x.w)))),
       phone ? "" : mainAction(dash, x), pinButton(x),
       phone ? "" : h("button", { type: "button", class: "icon-btn", "data-act": "shut", "aria-label": "Close (Escape)" }, icon("close"))),
     h("div", { class: "tabs", "data-k": "tabs", role: "group", "aria-label": "Show" }, Object.entries(tabs).filter(([id]) => id !== "changes" || !x.w.main).map(([id, label]) =>
