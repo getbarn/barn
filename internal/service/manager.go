@@ -96,6 +96,11 @@ type Options struct {
 	// IdleTimeout is read every time a Service starts; nil or 0 means
 	// DefaultIdleTimeout.
 	IdleTimeout func() time.Duration
+	// Proxy reports whether Barn should proxy TCP connections to
+	// HostNetwork Services (default true when nil). When false, HostNetwork
+	// Services bind directly on their Service port while running (zero proxy
+	// hops) and Barn re-binds its wake-up listener whenever they stop.
+	Proxy func() bool
 	// StartTimeout is DefaultStartTimeout if 0.
 	StartTimeout time.Duration
 	// PortHolders describes who holds a port Barn can't listen on, for
@@ -169,6 +174,7 @@ type managed struct {
 	state      string
 	addr       string         // the container's published address while Running
 	ports      map[int]string // container port → published host address while Running
+	direct     bool           // true while container itself holds Service.Port (--network=host direct mode)
 	verifiedAt time.Time      // wall-clock time the container was last confirmed running
 	err        string
 	conns      map[net.Conn]bool
@@ -199,26 +205,67 @@ func (m *Manager) Serve(svc Service) {
 	s := &managed{Service: svc, m: m, spec: spec, name: svc.Name(), container: spec.Name, state: Stopped, conns: map[net.Conn]bool{}}
 	s.activity = activity.New(m.opts.Clock, m.idleTimeout(), s.goIdle)
 	m.services[svc.Name()] = s
-	for i, host := range m.opts.Hosts {
-		ln, err := listen(net.JoinHostPort(host, strconv.Itoa(svc.Port)))
+	s.startListeners()
+	m.wg.Go(s.prepare)
+}
+
+func (s *managed) startListeners() {
+	s.mu.Lock()
+	if len(s.listeners) > 0 || s.unserved || s.m.ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	port := s.Service.Port
+	s.mu.Unlock()
+
+	var lns []net.Listener
+	var errMsg string
+	for i, host := range s.m.opts.Hosts {
+		ln, err := listen(net.JoinHostPort(host, strconv.Itoa(port)))
 		if err != nil {
 			if i == 0 {
-				s.err = fmt.Sprintf("Barn can't listen on port %d: %v", svc.Port, err)
-				if m.opts.PortHolders != nil {
-					if holders := m.opts.PortHolders(svc.Port); holders != "" {
-						s.err += "; it is in use by " + holders
+				errMsg = fmt.Sprintf("Barn can't listen on port %d: %v", port, err)
+				if s.m.opts.PortHolders != nil {
+					if holders := s.m.opts.PortHolders(port); holders != "" {
+						errMsg += "; it is in use by " + holders
 					}
 				}
-				m.log.Error("serving Service", "service", svc.Name(), "err", err)
+				s.m.log.Error("serving Service", "service", s.Name(), "err", err)
 				break
 			}
-			m.log.Warn("serving Service", "service", svc.Name(), "err", err)
+			s.m.log.Warn("serving Service", "service", s.Name(), "err", err)
 			continue
 		}
-		s.listeners = append(s.listeners, ln)
-		m.wg.Go(func() { s.accept(ln) })
+		lns = append(lns, ln)
 	}
-	m.wg.Go(s.prepare)
+	s.mu.Lock()
+	if s.unserved || s.m.ctx.Err() != nil || len(s.listeners) > 0 {
+		s.mu.Unlock()
+		for _, ln := range lns {
+			ln.Close()
+		}
+		return
+	}
+	s.listeners = lns
+	if len(lns) > 0 {
+		s.err = ""
+	} else if errMsg != "" {
+		s.err = errMsg
+	}
+	s.mu.Unlock()
+	for _, ln := range lns {
+		s.m.wg.Go(func() { s.accept(ln) })
+	}
+}
+
+func (s *managed) closeListeners() {
+	s.mu.Lock()
+	lns := s.listeners
+	s.listeners = nil
+	s.mu.Unlock()
+	for _, ln := range lns {
+		ln.Close()
+	}
 }
 
 // listenRetry is how long listen waits for an address in use to be freed.
@@ -241,9 +288,30 @@ func listen(addr string) (net.Listener, error) {
 	}
 }
 
+// serviceHost is the primary loopback IP Services bind to.
+func (m *Manager) serviceHost() string {
+	if len(m.opts.Hosts) > 0 && m.opts.Hosts[0] != "" {
+		return m.opts.Hosts[0]
+	}
+	return "127.0.0.1"
+}
+
+// useProxy reports whether Barn should proxy TCP traffic to svc instead of
+// letting the container bind svc.Port directly in host-network mode.
+func (m *Manager) useProxy(svc Service) bool {
+	if !svc.Engine.HostNetwork {
+		return true
+	}
+	return m.opts.Proxy == nil || m.opts.Proxy()
+}
+
 // spec is the container that runs svc. Its Image is "" if svc's Engine
 // has no image for its version (see engine.Manifest.ImageRef).
 func (m *Manager) spec(svc Service) container.Spec {
+	return m.specFor(svc, "", 0, 0)
+}
+
+func (m *Manager) specFor(svc Service, host string, hostPort, hostWebPort int) container.Spec {
 	e := svc.Engine
 	name := m.Volume(svc.Ref()) // the container is named like its volume
 	image, _ := e.ImageRef(svc.Version)
@@ -254,11 +322,29 @@ func (m *Manager) spec(svc Service) container.Spec {
 		Port:         e.Port,
 		Volume:       name,
 		VolumeTarget: e.DataDir,
-		Env:          e.ContainerEnv(svc.Version),
-		Cmd:          e.ContainerCmd(svc.Version),
 	}
 	if e.WebPort != 0 {
 		spec.ExtraPorts = []int{e.WebPort}
+	}
+	if e.HostNetwork {
+		if host == "" {
+			host = m.serviceHost()
+		}
+		if hostPort == 0 {
+			hostPort = svc.Port
+		}
+		if e.WebPort != 0 && hostWebPort == 0 {
+			hostWebPort = e.WebPort
+		}
+		spec.NetworkMode = "host"
+		spec.Host = host
+		spec.HostPort = hostPort
+		spec.HostWebPort = hostWebPort
+		spec.Env = e.ContainerEnvFor(svc.Version, host, hostPort, hostWebPort)
+		spec.Cmd = e.ContainerCmdFor(svc.Version, host, hostPort, hostWebPort)
+	} else {
+		spec.Env = e.ContainerEnv(svc.Version)
+		spec.Cmd = e.ContainerCmd(svc.Version)
 	}
 	return spec
 }
@@ -464,9 +550,7 @@ func (m *Manager) Close(ctx context.Context) {
 	m.cancel()
 	for _, s := range all {
 		s.activity.Reset()
-		for _, ln := range s.listeners {
-			ln.Close()
-		}
+		s.closeListeners()
 		s.closeConns()
 	}
 	m.wg.Wait()
@@ -500,14 +584,22 @@ func (s *managed) prepare() {
 		return
 	}
 	if running {
+		directAddr := net.JoinHostPort(s.m.serviceHost(), strconv.Itoa(s.Service.Port))
+		adoptedDirect := addr == directAddr
 		s.lifecycle.Lock()
 		s.mu.Lock()
 		if s.state == Stopped {
-			s.state, s.addr = Running, addr
+			s.state, s.addr, s.direct = Running, addr, adoptedDirect
 			s.ports = map[int]string{spec.Port: addr}
 			s.verifiedAt = time.Now()
+			if adoptedDirect {
+				s.err = ""
+			}
 		}
 		s.mu.Unlock()
+		if adoptedDirect {
+			s.closeListeners()
+		}
 		s.lifecycle.Unlock()
 		s.activity.Touch()
 		return
@@ -554,13 +646,17 @@ func (s *managed) accept(ln net.Listener) {
 // is ready, then forwards it to the container.
 func (s *managed) handle(conn net.Conn) {
 	defer conn.Close()
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
 	end := s.activity.Begin()
 	defer end()
-	if !s.track(conn) {
+	addr, ok, err := s.trackAndFastAddr(conn)
+	if !ok || err != nil {
 		return
 	}
 	defer s.untrack(conn)
-	backend, err := s.connect(s.m.ctx)
+	backend, err := s.connectWithHint(s.m.ctx, addr)
 	if err != nil {
 		if s.m.ctx.Err() == nil {
 			s.m.log.Error("starting Service", "service", s.Name(), "err", err)
@@ -568,7 +664,25 @@ func (s *managed) handle(conn net.Conn) {
 		return
 	}
 	defer backend.Close()
+	if tc, ok := backend.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
 	splice(conn, backend)
+}
+
+// trackAndFastAddr registers conn for shutdown cleanup and returns the
+// cached backend address if s is Running, under a single lock acquisition.
+func (s *managed) trackAndFastAddr(conn net.Conn) (addr string, ok bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m.ctx.Err() != nil || s.unserved {
+		return "", false, nil
+	}
+	s.conns[conn] = true
+	if s.state == Running && s.addr != "" {
+		return s.addr, true, nil
+	}
+	return "", true, nil
 }
 
 // fastAddr returns the cached published address if s is Running, without
@@ -616,26 +730,24 @@ func (s *managed) fastPort(port int) (string, bool, error) {
 	return "", false, nil
 }
 
-// connect returns a connection to the ready container, starting it if
-// needed. If the container was stopped behind Barn's back, dialing the
-// cached address fails immediately and the retry verifies and restarts it.
-func (s *managed) connect(ctx context.Context) (net.Conn, error) {
+// connectWithHint returns a connection to the ready container, dialing
+// hintAddr immediately when non-empty and falling back to ensure on failure
+// (e.g. if the container was stopped behind Barn's back).
+func (s *managed) connectWithHint(ctx context.Context, hintAddr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 5 * time.Second}
 	for attempt := 0; ; attempt++ {
-		var addr string
+		addr := hintAddr
 		var err error
-		if attempt == 0 {
-			addr, err = s.fastAddr()
+		if attempt > 0 {
+			addr = ""
 		}
-		if addr == "" && err == nil {
+		if addr == "" {
 			addr, err = s.ensure(ctx, attempt > 0)
 		}
 		if err != nil {
 			return nil, err
 		}
-		var d net.Dialer
-		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		conn, err := d.DialContext(dctx, "tcp", addr)
-		cancel()
+		conn, err := d.DialContext(ctx, "tcp", addr)
 		if err == nil || attempt > 0 {
 			return conn, err
 		}
@@ -696,33 +808,88 @@ func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error)
 	}
 	s.mu.Lock()
 	s.state = Starting
+	svc := s.Service
+	prevSpec := s.spec
 	s.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(ctx, s.m.opts.StartTimeout)
 	defer cancel()
-	var err error
-	if s.spec.Image == "" {
-		_, err = s.Engine.ImageRef(s.Version)
-	} else {
-		addr, err = s.m.opts.Engine.Start(ctx, s.spec)
+	direct := !s.m.useProxy(svc)
+	spec, err := s.prepareStartSpec(svc, prevSpec, direct)
+	if err == nil && direct {
+		// Release Barn's wake-up listener on svc.Port so the container can
+		// bind svc.Port directly (--network=host) with zero proxy hops.
+		s.closeListeners()
 	}
-	ports := map[int]string{s.spec.Port: addr}
 	if err == nil {
-		err = s.waitReady(ctx, addr, ports)
+		s.mu.Lock()
+		s.spec = spec
+		s.mu.Unlock()
+		if spec.Image == "" {
+			_, err = svc.Engine.ImageRef(svc.Version)
+		} else {
+			addr, err = s.m.opts.Engine.Start(ctx, spec)
+		}
+	}
+	ports := map[int]string{spec.Port: addr}
+	if err == nil && spec.NetworkMode == "host" && svc.Engine.WebPort != 0 && spec.HostWebPort != 0 {
+		ports[svc.Engine.WebPort] = net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostWebPort))
+	}
+	if err == nil {
+		err = s.waitReady(ctx, spec, addr, ports)
 	}
 	s.mu.Lock()
 	if err != nil {
-		s.state, s.err = Stopped, err.Error()
+		s.state, s.direct, s.err = Stopped, false, err.Error()
 		s.mu.Unlock()
+		if direct {
+			s.startListeners()
+		}
 		return "", fmt.Errorf("Service %s could not be started: %w", s.Name(), err)
 	}
-	s.state, s.addr, s.ports, s.verifiedAt, s.err = Running, addr, ports, time.Now(), ""
+	s.state, s.addr, s.ports, s.direct, s.verifiedAt, s.err = Running, addr, ports, direct, time.Now(), ""
 	s.activity.SetTimeout(s.m.idleTimeout())
 	s.activity.Touch()
 	s.mu.Unlock()
-	s.m.log.Info("Service started", "service", s.Name(), "container", s.spec.Name)
+	s.m.log.Info("Service started", "service", s.Name(), "container", spec.Name, "direct", direct)
 	s.tell(s.m.opts.OnStarted)
 	return addr, nil
+}
+
+// prepareStartSpec resolves the container Spec to start for svc: bridge mode
+// for standard Engines, or host-network mode with a free loopback port (in
+// proxy mode) or svc.Port itself (in direct mode) for HostNetwork Engines.
+func (s *managed) prepareStartSpec(svc Service, prev container.Spec, direct bool) (container.Spec, error) {
+	if !svc.Engine.HostNetwork {
+		return s.m.specFor(svc, "", 0, 0), nil
+	}
+	host := s.m.serviceHost()
+	var hostPort, hostWebPort int
+	if direct {
+		hostPort = svc.Port
+	} else {
+		if prev.NetworkMode == "host" && prev.Host == host && prev.HostPort >= minBackendPort && prev.HostPort <= maxBackendPort && portFree(host, prev.HostPort) {
+			hostPort = prev.HostPort
+		} else {
+			p, err := pickBackendPort(host, s.container, svc.Port)
+			if err != nil {
+				return container.Spec{}, err
+			}
+			hostPort = p
+		}
+	}
+	if svc.Engine.WebPort != 0 {
+		if prev.NetworkMode == "host" && prev.Host == host && prev.HostWebPort >= minBackendPort && prev.HostWebPort <= maxBackendPort && prev.HostWebPort != hostPort && portFree(host, prev.HostWebPort) {
+			hostWebPort = prev.HostWebPort
+		} else {
+			wp, err := pickBackendPort(host, s.container+":web", svc.Port, hostPort)
+			if err != nil {
+				return container.Spec{}, err
+			}
+			hostWebPort = wp
+		}
+	}
+	return s.m.specFor(svc, host, hostPort, hostWebPort), nil
 }
 
 // probeInterval is the ceiling on how often a starting Service is probed.
@@ -734,7 +901,7 @@ const (
 // waitReady waits until every one of the Engine's readiness probes passes,
 // in order, with the container's Port published at addr. Published addresses
 // resolved for other container ports are recorded in ports.
-func (s *managed) waitReady(ctx context.Context, addr string, ports map[int]string) error {
+func (s *managed) waitReady(ctx context.Context, spec container.Spec, addr string, ports map[int]string) error {
 	for _, p := range s.Engine.Ready {
 		delay := initialProbeInterval
 		probeAddr := addr
@@ -747,7 +914,7 @@ func (s *managed) waitReady(ctx context.Context, addr string, ports map[int]stri
 		for {
 			var err error
 			if !resolvedPort {
-				published, running, rerr := s.m.opts.Engine.Running(ctx, s.spec.Name, p.Port)
+				published, running, rerr := s.m.opts.Engine.Running(ctx, spec.Name, p.Port)
 				switch {
 				case rerr != nil:
 					err = rerr
@@ -759,7 +926,7 @@ func (s *managed) waitReady(ctx context.Context, addr string, ports map[int]stri
 				}
 			}
 			if err == nil {
-				err = s.probe(ctx, probeAddr, p)
+				err = s.probe(ctx, spec, probeAddr, p)
 			}
 			if err == nil {
 				break
@@ -778,11 +945,12 @@ func (s *managed) waitReady(ctx context.Context, addr string, ports map[int]stri
 }
 
 // probe checks p once against addr (resolved for p.Port).
-func (s *managed) probe(ctx context.Context, addr string, p engine.Probe) error {
+func (s *managed) probe(ctx context.Context, spec container.Spec, addr string, p engine.Probe) error {
 	if p.Kind == engine.Command {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		out, err := s.m.opts.Engine.Exec(ctx, s.spec.Name, s.Engine.Expand(p.Command, map[string]string{"version": s.Version}))
+		cmd := s.Engine.ExpandContainer(p.Command, s.Version, spec.Host, spec.HostPort, spec.HostWebPort)
+		out, err := s.m.opts.Engine.Exec(ctx, spec.Name, cmd)
 		if err != nil {
 			return err
 		}
@@ -802,6 +970,12 @@ func (s *managed) probe(ctx context.Context, addr string, p engine.Probe) error 
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	conn.SetDeadline(deadline)
+	switch p.Kind {
+	case engine.Postgres:
+		return probePostgres(conn, s.Engine.User)
+	case engine.MySQL:
+		return probeMySQL(conn)
+	}
 	r := bufio.NewReader(conn)
 	switch p.Kind {
 	case engine.Banner:
@@ -845,6 +1019,14 @@ func (s *managed) goIdle() {
 	if s.m.ctx.Err() != nil {
 		return
 	}
+	s.mu.Lock()
+	direct, port := s.direct, s.Service.Port
+	s.mu.Unlock()
+	if direct && hasEstablishedTCP(s.m.serviceHost(), port) {
+		// Clients are connected directly to the container on port: defer idle.
+		s.activity.Touch()
+		return
+	}
 	if err := s.stop(s.m.ctx, Idle); err != nil {
 		s.m.log.Error("stopping idle Service", "service", s.Name(), "err", err)
 		return
@@ -863,6 +1045,8 @@ func (s *managed) stop(ctx context.Context, state string) error {
 func (s *managed) stopLocked(ctx context.Context, state string) error {
 	s.mu.Lock()
 	wasUp := s.state == Running
+	wasDirect := s.direct
+	unserved := s.unserved
 	s.mu.Unlock()
 	if !wasUp && state == Idle {
 		return nil
@@ -877,8 +1061,11 @@ func (s *managed) stopLocked(ctx context.Context, state string) error {
 		return fmt.Errorf("stopping Service %s: %w", s.Name(), err)
 	}
 	s.mu.Lock()
-	s.state, s.addr, s.ports, s.verifiedAt = state, "", nil, time.Time{}
+	s.state, s.addr, s.ports, s.direct, s.verifiedAt = state, "", nil, false, time.Time{}
 	s.mu.Unlock()
+	if wasDirect && !unserved && s.m.ctx.Err() == nil {
+		s.startListeners()
+	}
 	if wasUp {
 		s.m.log.Info("Service stopped", "service", s.Name(), "state", state)
 		s.tell(s.m.opts.OnStopped)

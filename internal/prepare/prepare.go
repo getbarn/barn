@@ -292,10 +292,14 @@ func (p *Preparer) run(ctx context.Context, dir string, j *job, plan Plan) Statu
 		p.mu.Unlock()
 		out := &tail{}
 		if err := step.Run(ctx, out); err != nil {
-			if ctx.Err() == nil {
-				p.log.Error("Worktree setup failed", "dir", dir, "step", step.Name, "err", err)
+			stepName, stepOut, stepErr := step.Name, out.Lines(), err
+			if sf, ok := errors.AsType[*stepFailure](err); ok {
+				stepName, stepOut, stepErr = sf.step, sf.output, sf.err
 			}
-			return Status{State: Failed, Step: step.Name, Error: err.Error(), Output: out.Lines(), Warnings: warned.list()}
+			if ctx.Err() == nil {
+				p.log.Error("Worktree setup failed", "dir", dir, "step", stepName, "err", stepErr)
+			}
+			return Status{State: Failed, Step: stepName, Error: stepErr.Error(), Output: stepOut, Warnings: warned.list()}
 		}
 	}
 	for _, w := range warned.list() {
@@ -304,6 +308,75 @@ func (p *Preparer) run(ctx context.Context, dir string, j *job, plan Plan) Statu
 	p.log.Info("Worktree is Ready", "dir", dir)
 	return Status{State: Ready, Warnings: warned.list()}
 }
+
+// Sequence combines steps to run sequentially as one sub-step inside Parallel,
+// reporting the failing sub-step's exact Name and Output. A single step is
+// returned as is.
+func Sequence(steps ...Step) Step {
+	if len(steps) == 1 {
+		return steps[0]
+	}
+	names := make([]string, len(steps))
+	for i, s := range steps {
+		names[i] = s.Name
+	}
+	return Step{Name: strings.Join(names, ", "), Run: func(ctx context.Context, _ io.Writer) error {
+		for _, s := range steps {
+			out := &tail{}
+			if err := s.Run(ctx, out); err != nil {
+				return &stepFailure{step: s.Name, output: out.Lines(), err: err}
+			}
+		}
+		return nil
+	}}
+}
+
+// Parallel combines independent steps into a single Step that runs them
+// concurrently, cancelling siblings on the first error and reporting the
+// failing sub-step's exact Name and Output. A single step is returned as is.
+func Parallel(steps ...Step) Step {
+	if len(steps) == 1 {
+		return steps[0]
+	}
+	names := make([]string, len(steps))
+	for i, s := range steps {
+		names[i] = s.Name
+	}
+	return Step{Name: strings.Join(names, ", "), Run: func(ctx context.Context, _ io.Writer) error {
+		pctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var firstMu sync.Mutex
+		var first *stepFailure
+		var wg sync.WaitGroup
+		for _, s := range steps {
+			wg.Go(func() {
+				out := &tail{}
+				if err := s.Run(pctx, out); err != nil {
+					firstMu.Lock()
+					if first == nil {
+						first = &stepFailure{step: s.Name, output: out.Lines(), err: err}
+						cancel()
+					}
+					firstMu.Unlock()
+				}
+			})
+		}
+		wg.Wait()
+		if first != nil {
+			return first
+		}
+		return nil
+	}}
+}
+
+type stepFailure struct {
+	step   string
+	output []string
+	err    error
+}
+
+func (e *stepFailure) Error() string { return e.err.Error() }
+func (e *stepFailure) Unwrap() error { return e.err }
 
 // Warn records a warning for the developer from a running setup step (ctx is
 // the one the step was given): something worked, but not as configured, such

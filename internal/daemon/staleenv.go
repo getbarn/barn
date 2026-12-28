@@ -2,14 +2,81 @@ package daemon
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/getbarn/barn/internal/api"
 	"github.com/getbarn/barn/internal/dotenv"
 	"github.com/getbarn/barn/internal/recipe"
 	"github.com/getbarn/barn/internal/rootdomain"
 )
+
+type envFileMeta struct {
+	exists bool
+	size   int64
+	mod    time.Time
+	ino    uint64
+	racy   bool
+	hash   [32]byte
+}
+
+type cachedEnvFile struct {
+	meta   envFileMeta
+	parsed *dotenv.File
+}
+
+var staleEnvCache = struct {
+	sync.RWMutex
+	byPath map[string]cachedEnvFile
+}{byPath: map[string]cachedEnvFile{}}
+
+func readCachedEnvFile(path string) (*dotenv.File, bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			staleEnvCache.Lock()
+			staleEnvCache.byPath[path] = cachedEnvFile{}
+			staleEnvCache.Unlock()
+		}
+		return nil, false
+	}
+	var ino uint64
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		ino = uint64(st.Ino)
+	}
+	now := envFileMeta{exists: true, size: fi.Size(), mod: fi.ModTime(), ino: ino}
+	staleEnvCache.RLock()
+	cached, hit := staleEnvCache.byPath[path]
+	staleEnvCache.RUnlock()
+	if hit && cached.meta.exists && cached.meta.size == now.size &&
+		cached.meta.mod.Equal(now.mod) && cached.meta.ino == now.ino {
+		if !cached.meta.racy {
+			return cached.parsed, cached.parsed != nil
+		}
+		if data, err := os.ReadFile(path); err == nil && sha256.Sum256(data) == cached.meta.hash {
+			return cached.parsed, cached.parsed != nil
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	if time.Since(now.mod) < 50*time.Millisecond {
+		now.racy = true
+		now.hash = sha256.Sum256(data)
+	}
+	parsed := dotenv.Parse(data)
+	staleEnvCache.Lock()
+	staleEnvCache.byPath[path] = cachedEnvFile{meta: now, parsed: parsed}
+	staleEnvCache.Unlock()
+	return parsed, true
+}
 
 // staleEnvKeys are the keys in the env files of the Worktree in dir (.env,
 // then the test env file, such as .env.testing) that its Env Patch doesn't
@@ -34,11 +101,10 @@ func (d *Daemon) staleEnvKeys(dir string, main bool, cfg recipe.Resolved) []api.
 	}
 	var stale []api.StaleEnvKey
 	for _, name := range files {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
+		f, ok := readCachedEnvFile(filepath.Join(dir, name))
+		if !ok {
 			continue
 		}
-		f := dotenv.Parse(data)
 		for _, key := range f.Keys() {
 			if _, ok := owned[key]; ok {
 				continue

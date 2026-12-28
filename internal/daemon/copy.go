@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/getbarn/barn/internal/prepare"
 	"github.com/getbarn/barn/internal/registry"
 )
@@ -86,10 +88,14 @@ func copyFile(src, dst string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(dst)
-		return err
+	// Try a Linux copy-on-write reflink first (instant on Btrfs/XFS/overlayfs),
+	// falling back to io.Copy (copy_file_range on Linux) where unsupported.
+	if err := unix.IoctlFileClone(int(out.Fd()), int(in.Fd())); err != nil {
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			os.Remove(dst)
+			return err
+		}
 	}
 	return out.Close()
 }

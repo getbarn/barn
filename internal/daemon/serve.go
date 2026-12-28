@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -404,6 +405,20 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 	if err == nil {
 		d.waitForRouted(ctx, s, st, started)
 		st.release = d.useServices(cfg.Services)
+		if !d.serviceProxy() && len(cfg.Services) > 0 {
+			svcs := slices.Clone(cfg.Services)
+			d.background(func() {
+				var wg sync.WaitGroup
+				for _, svc := range svcs {
+					wg.Go(func() {
+						if err := d.services.Up(s.ctx, svc.Name()); err != nil && s.ctx.Err() == nil {
+							d.log.Warn("warming direct Service for Worktree", "service", svc.Name(), "err", err)
+						}
+					})
+				}
+				wg.Wait()
+			})
+		}
 		return primary, nil
 	}
 	// The start failed: stop what it started, so a later start begins

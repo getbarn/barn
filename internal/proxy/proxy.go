@@ -179,7 +179,7 @@ func Start(cfg Config) (*Proxy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("starting the HTTPS proxy on %s: %w", cfg.Addr, err)
 	}
-	p.listener = newFanIn(ln)
+	p.listener = newFanIn(ln, listenCompanionLoopback(ln))
 	fanIns.Store(p.id, p.listener)
 	configs.Store(p.id, cfg)
 

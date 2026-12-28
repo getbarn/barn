@@ -144,6 +144,20 @@ func (d *Daemon) serviceIdleTimeout() time.Duration {
 	return ptrValue(global.ServiceIdleTimeout)
 }
 
+// serviceProxy is service_proxy from the global config, read whenever a
+// Service starts; true (the default) if unset or unreadable.
+func (d *Daemon) serviceProxy() bool {
+	global, err := config.LoadGlobal(d.cfg.Paths.GlobalConfig())
+	if err != nil {
+		d.log.Error("reading the global config", "err", err)
+		return true
+	}
+	if global.ServiceProxy == nil {
+		return true
+	}
+	return *global.ServiceProxy
+}
+
 // apiService is the API view of a Service.
 func apiService(st service.Status) api.Service {
 	return api.Service{

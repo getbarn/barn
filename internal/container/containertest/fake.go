@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -288,9 +289,11 @@ func (f *Fake) Start(ctx context.Context, spec container.Spec) (string, error) {
 		return "", fmt.Errorf("the fake container engine can't run %s", spec.Image)
 	}
 	c := f.containers[spec.Name]
-	if c != nil && c.spec.Image != spec.Image {
-		// Recreated on the new image, keeping its volume.
-		f.calls = append(f.calls, "recreate "+spec.Name+" "+spec.Image)
+	if c != nil && fakeSpecChanged(c.spec, spec) {
+		if c.spec.Image != spec.Image {
+			// Recreated on the new image, keeping its volume.
+			f.calls = append(f.calls, "recreate "+spec.Name+" "+spec.Image)
+		}
 		f.mu.Unlock()
 		f.stop(c)
 		f.mu.Lock()
@@ -311,20 +314,28 @@ func (f *Fake) Start(ctx context.Context, spec container.Spec) (string, error) {
 		}
 	}
 	conns := &connSet{conns: map[net.Conn]bool{}}
-	listen := func() (net.Listener, error) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+	listenAt := func(addr string) (net.Listener, error) {
+		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			return nil, err
 		}
 		return &trackingListener{Listener: ln, conns: conns}, nil
 	}
-	ln, err := listen()
+	mainAddr := "127.0.0.1:0"
+	if spec.NetworkMode == "host" && spec.Host != "" && spec.HostPort != 0 {
+		mainAddr = net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostPort))
+	}
+	ln, err := listenAt(mainAddr)
 	if err != nil {
 		return "", err
 	}
 	c.extra = map[int]net.Listener{}
 	for port, server := range extra {
-		eln, err := listen()
+		extraAddr := "127.0.0.1:0"
+		if spec.NetworkMode == "host" && spec.Host != "" && spec.HostWebPort != 0 && len(spec.ExtraPorts) > 0 && port == spec.ExtraPorts[0] {
+			extraAddr = net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostWebPort))
+		}
+		eln, err := listenAt(extraAddr)
 		if err != nil {
 			ln.Close()
 			for _, l := range c.extra {
@@ -338,6 +349,16 @@ func (f *Fake) Start(ctx context.Context, spec container.Spec) (string, error) {
 	c.conns, c.ln = conns, ln
 	go server(c.ln, c.spec, c.volume)
 	return ln.Addr().String(), nil
+}
+
+func fakeSpecChanged(a, b container.Spec) bool {
+	return a.Image != b.Image ||
+		a.NetworkMode != b.NetworkMode ||
+		a.Host != b.Host ||
+		a.HostPort != b.HostPort ||
+		a.HostWebPort != b.HostWebPort ||
+		!slices.Equal(a.Cmd, b.Cmd) ||
+		!slices.Equal(a.Env, b.Env)
 }
 
 func (f *Fake) Stop(ctx context.Context, name string) error {

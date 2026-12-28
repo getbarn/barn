@@ -289,3 +289,149 @@ func BenchmarkForwardCached(b *testing.B) {
 		}
 	})
 }
+
+func hostNetworkRedisManifest(t testing.TB) *engine.Manifest {
+	t.Helper()
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+command = ["redis-server", "--bind", "{host}", "--port", "{port}"]
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func wireProbePostgresManifest(t testing.TB) *engine.Manifest {
+	t.Helper()
+	m, err := engine.Parse("postgres.toml", []byte(`
+name = "postgres"
+default_version = "18"
+image = "docker.io/library/postgres"
+port = 5432
+host_network = true
+data_dir = "/var/lib/postgresql/data"
+user = "barn"
+command = ["postgres", "-c", "listen_addresses={host}", "-p", "{port}"]
+[[ready]]
+kind = "postgres"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func wireProbeMySQLManifest(t testing.TB) *engine.Manifest {
+	t.Helper()
+	m, err := engine.Parse("mysql.toml", []byte(`
+name = "mysql"
+default_version = "8.4"
+image = "docker.io/library/mysql"
+port = 3306
+host_network = true
+data_dir = "/var/lib/mysql"
+user = "barn"
+command = ["mysqld", "--bind-address={host}", "--port={port}"]
+[[ready]]
+kind = "mysql"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestHostNetworkProxyAndDirectModeAndNativeWireProbes(t *testing.T) {
+	t.Parallel()
+
+	// 1. Native postgres & mysql wire probes succeed with zero container Exec calls.
+	t.Run("native wire probes", func(t *testing.T) {
+		t.Parallel()
+		eng := &countingEngine{Fake: containertest.New()}
+		mgr := service.New(service.Options{
+			Engine: eng,
+			Clock:  clock.Real(),
+			Hosts:  []string{"127.0.0.1"},
+			Prefix: "test-wire",
+		})
+		t.Cleanup(func() { mgr.Close(context.Background()) })
+
+		mgr.Serve(service.Service{Engine: wireProbePostgresManifest(t), Version: "18", Port: freeTestPort(t)})
+		mgr.Serve(service.Service{Engine: wireProbeMySQLManifest(t), Version: "8.4", Port: freeTestPort(t)})
+
+		if err := mgr.Up(context.Background(), "postgres:18"); err != nil {
+			t.Fatalf("postgres Up: %v", err)
+		}
+		if err := mgr.Up(context.Background(), "mysql:8.4"); err != nil {
+			t.Fatalf("mysql Up: %v", err)
+		}
+		if got := eng.execCalls.Load(); got != 0 {
+			t.Fatalf("wire probes made %d Exec calls, want 0", got)
+		}
+	})
+
+	// 2. Direct mode (Proxy=false): wake-up listener hands off Service.Port to
+	// container, subsequent connections go directly to container, and Down
+	// re-binds the wake-up listener so lazy wake still works.
+	t.Run("direct mode handoff and rebind", func(t *testing.T) {
+		t.Parallel()
+		eng := &countingEngine{Fake: containertest.New()}
+		port := freeTestPort(t)
+		mgr := service.New(service.Options{
+			Engine: eng,
+			Clock:  clock.Real(),
+			Hosts:  []string{"127.0.0.1"},
+			Prefix: "test-direct",
+			Proxy:  func() bool { return false },
+		})
+		t.Cleanup(func() { mgr.Close(context.Background()) })
+
+		mgr.Serve(service.Service{Engine: hostNetworkRedisManifest(t), Version: "7", Port: port})
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+
+		ping := func() {
+			t.Helper()
+			conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+			if err != nil {
+				t.Fatalf("dial %s: %v", addr, err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			io.WriteString(conn, "*1\r\n$4\r\nPING\r\n")
+			line, err := bufio.NewReader(conn).ReadString('\n')
+			if err != nil || line != "+PONG\r\n" {
+				t.Fatalf("PING = %q, %v", line, err)
+			}
+		}
+
+		// First connection wakes the container via Barn's wake-up listener.
+		ping()
+		// Container now holds Service.Port directly.
+		published, running, err := eng.Running(context.Background(), "test-direct-redis-7", 6379)
+		if err != nil || !running || published != addr {
+			t.Fatalf("direct container running=%t published=%q err=%v, want running at %s", running, published, err, addr)
+		}
+		// Subsequent connections talk directly to the container with zero proxy.
+		for range 5 {
+			ping()
+		}
+
+		// Down stops the container and re-binds Barn's wake-up listener.
+		if err := mgr.Down(context.Background(), "redis:7"); err != nil {
+			t.Fatalf("Down: %v", err)
+		}
+		// Next connection wakes it again seamlessly.
+		ping()
+		if got := eng.startCalls.Load(); got != 2 {
+			t.Fatalf("startCalls = %d, want 2", got)
+		}
+	})
+}

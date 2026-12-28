@@ -318,3 +318,48 @@ data_dir = "/data"
 		})
 	}
 }
+
+func TestHostNetworkManifestExpandsHostPortWebPortAndSupportsWireProbes(t *testing.T) {
+	m, err := engine.Parse("pg.toml", []byte(`
+name = "postgres"
+default_version = "18"
+image = "docker.io/library/postgres"
+port = 5432
+web_port = 5433
+host_network = true
+data_dir = "/var/lib/postgresql/data"
+user = "barn"
+command = ["postgres", "-c", "listen_addresses={host}", "-p", "{port}"]
+
+[env]
+PGPORT = "{port}"
+UI_ADDR = "{host}:{web_port}"
+
+[[ready]]
+kind = "postgres"
+
+[[ready]]
+kind = "mysql"
+port = 5433
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.HostNetwork {
+		t.Fatalf("HostNetwork = false, want true")
+	}
+	if got, want := m.ContainerCmdFor("18", "127.0.0.1", 15432, 15433),
+		[]string{"postgres", "-c", "listen_addresses=127.0.0.1", "-p", "15432"}; !slices.Equal(got, want) {
+		t.Fatalf("ContainerCmdFor = %q, want %q", got, want)
+	}
+	if got, want := m.ContainerEnvFor("18", "127.0.0.1", 15432, 15433),
+		[]string{"PGPORT=15432", "UI_ADDR=127.0.0.1:15433"}; !slices.Equal(got, want) {
+		t.Fatalf("ContainerEnvFor = %q, want %q", got, want)
+	}
+	if m.Ready[0].Kind != engine.Postgres || m.Ready[0].Port != 5432 {
+		t.Fatalf("Ready[0] = %+v, want postgres on 5432", m.Ready[0])
+	}
+	if m.Ready[1].Kind != engine.MySQL || m.Ready[1].Port != 5433 {
+		t.Fatalf("Ready[1] = %+v, want mysql on 5433", m.Ready[1])
+	}
+}

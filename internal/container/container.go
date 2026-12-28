@@ -68,6 +68,14 @@ type Spec struct {
 	// ExtraPorts are more container ports, published like Port; Running
 	// gives their host addresses.
 	ExtraPorts []int
+	// NetworkMode, when set (e.g. "host"), overrides the container engine's
+	// default bridge networking. In "host" mode the container binds Host
+	// directly on HostPort (and HostWebPort for ExtraPorts[0] when set)
+	// with no PortBindings or rootlessport proxy hop.
+	NetworkMode string
+	Host        string
+	HostPort    int
+	HostWebPort int
 	// Volume is a named volume mounted at VolumeTarget, so data survives
 	// the container being stopped (or re-created).
 	Volume       string

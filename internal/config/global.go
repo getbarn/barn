@@ -27,6 +27,12 @@ type Global struct {
 	// and without running Worktrees using it before it is stopped, such
 	// as "1h".
 	ServiceIdleTimeout *time.Duration `toml:"service_idle_timeout"`
+	// ServiceProxy controls whether Barn proxies TCP connections to
+	// host-network Services (default true, keeping ADR-0005 concurrent
+	// lazy-start holding while eliminating Podman's rootlessport hop).
+	// Setting service_proxy = false binds host-network Services directly on
+	// their Service port once running, removing Barn's TCP proxy hop too.
+	ServiceProxy *bool `toml:"service_proxy"`
 	// BucketCopyLimit is the biggest a main Worktree's Bucket may be for a
 	// new Worktree's Bucket to start as a copy of it, such as "1GB"; above
 	// it the new Bucket starts empty. A Project's bucket_copy_limit
@@ -99,6 +105,10 @@ func cloneGlobal(g Global) Global {
 	if g.ServiceIdleTimeout != nil {
 		v := *g.ServiceIdleTimeout
 		g.ServiceIdleTimeout = &v
+	}
+	if g.ServiceProxy != nil {
+		v := *g.ServiceProxy
+		g.ServiceProxy = &v
 	}
 	if g.BucketCopyLimit != nil {
 		v := *g.BucketCopyLimit

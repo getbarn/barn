@@ -13,24 +13,75 @@ import (
 )
 
 // fanIn is a net.Listener accepting connections from several listeners: the
-// loopback one it starts with, and extra addresses added and removed while
-// it runs (Listen, Unlisten). Caddy and the plain-HTTP server each serve one,
-// so the set of addresses changes without restarting either.
+// loopback one it starts with, an optional companion loopback listener (::1
+// beside 127.0.0.1), and extra addresses added and removed while it runs
+// (Listen, Unlisten). Caddy and the plain-HTTP server each serve one, so the
+// set of addresses changes without restarting either.
 type fanIn struct {
-	primary net.Listener
-	conns   chan net.Conn
-	closed  chan struct{}
+	primary    net.Listener
+	primaryIP  netip.Addr
+	loopback   net.Listener
+	loopbackIP netip.Addr
+	conns      chan net.Conn
+	closed     chan struct{}
 
 	mu     sync.Mutex
 	extra  map[netip.Addr]net.Listener
 	isDone bool
 }
 
-func newFanIn(primary net.Listener) *fanIn {
-	f := &fanIn{primary: primary, conns: make(chan net.Conn, 64), closed: make(chan struct{}),
-		extra: map[netip.Addr]net.Listener{}}
+func newFanIn(primary, loopback net.Listener) *fanIn {
+	f := &fanIn{
+		primary:    primary,
+		primaryIP:  listenerIP(primary),
+		loopback:   loopback,
+		loopbackIP: listenerIP(loopback),
+		conns:      make(chan net.Conn, 64),
+		closed:     make(chan struct{}),
+		extra:      map[netip.Addr]net.Listener{},
+	}
 	go f.acceptFrom(primary)
+	if loopback != nil {
+		go f.acceptFrom(loopback)
+	}
 	return f
+}
+
+func listenerIP(ln net.Listener) netip.Addr {
+	if ln == nil {
+		return netip.Addr{}
+	}
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok {
+		if ip, ok := netip.AddrFromSlice(ta.IP); ok {
+			return ip.Unmap()
+		}
+	}
+	return netip.Addr{}
+}
+
+// listenCompanionLoopback binds the opposite loopback family (::1 for
+// 127.0.0.1, or 127.0.0.1 for ::1) on primary's exact port as best effort.
+// On Linux, *.localhost resolves to ::1 first, so listening on both avoids
+// a per-connection ECONNREFUSED fallback when the primary address is IPv4.
+func listenCompanionLoopback(primary net.Listener) net.Listener {
+	ta, ok := primary.Addr().(*net.TCPAddr)
+	if !ok || ta.Port == 0 {
+		return nil
+	}
+	var network, host string
+	switch {
+	case ta.IP.Equal(net.IPv4(127, 0, 0, 1)):
+		network, host = "tcp6", "::1"
+	case ta.IP.Equal(net.IPv6loopback):
+		network, host = "tcp4", "127.0.0.1"
+	default:
+		return nil
+	}
+	ln, err := net.Listen(network, net.JoinHostPort(host, fmt.Sprint(ta.Port)))
+	if err != nil {
+		return nil
+	}
+	return ln
 }
 
 // acceptFrom hands ln's connections to Accept until ln is closed.
@@ -78,6 +129,9 @@ func (f *fanIn) Close() error {
 	f.isDone = true
 	close(f.closed)
 	err := f.primary.Close()
+	if f.loopback != nil {
+		f.loopback.Close()
+	}
 	for ip, ln := range f.extra {
 		ln.Close()
 		delete(f.extra, ip)
@@ -95,6 +149,10 @@ func (f *fanIn) Listen(ip netip.Addr) error {
 	defer f.mu.Unlock()
 	if f.isDone {
 		return net.ErrClosed
+	}
+	ip = ip.Unmap()
+	if ip == f.primaryIP || (f.loopback != nil && ip == f.loopbackIP) {
+		return nil
 	}
 	if _, ok := f.extra[ip]; ok {
 		return nil
@@ -115,6 +173,7 @@ func (f *fanIn) Listen(ip netip.Addr) error {
 // Unlisten stops accepting new connections on ip. Connections already
 // accepted there carry on.
 func (f *fanIn) Unlisten(ip netip.Addr) {
+	ip = ip.Unmap()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if ln, ok := f.extra[ip]; ok {

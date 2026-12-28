@@ -311,6 +311,7 @@ func Start(cfg Config) (*Daemon, error) {
 		Hosts:       cfg.ServiceHosts,
 		Prefix:      cfg.ContainerPrefix,
 		IdleTimeout: d.serviceIdleTimeout,
+		Proxy:       d.serviceProxy,
 		PortHolders: d.portHolders,
 		OnStarted:   func(st service.Status) { d.serviceEvent(plugin.EventServiceStarted, st) },
 		OnStopped:   func(st service.Status) { d.serviceEvent(plugin.EventServiceStopped, st) },

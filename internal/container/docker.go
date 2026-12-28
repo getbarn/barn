@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -181,8 +183,13 @@ func (e *Docker) inspect(ctx context.Context, name string) (inspected, error) {
 	return c, err
 }
 
-// hostAddr is where port is published, from an inspection.
+// hostAddr is where port is published, from an inspection. For host-network
+// containers (which have no PortBindings), Barn records each logical port's
+// direct host:port address in container labels.
 func hostAddr(c inspected, port int) (string, bool) {
+	if addr := c.Config.Labels[portLabelPrefix+strconv.Itoa(port)]; addr != "" {
+		return addr, true
+	}
 	for _, b := range c.NetworkSettings.Ports[strconv.Itoa(port)+"/tcp"] {
 		if b.HostPort != "" {
 			host := b.HostIp
@@ -209,7 +216,44 @@ func (e *Docker) Running(ctx context.Context, name string, port int) (string, bo
 
 // imageLabel records the image a container was created from, as Start was
 // given it: engines may report Config.Image differently, such as by ID.
-const imageLabel = "dev.getbarn.image"
+// specLabel hashes the container's runtime config (image, network mode,
+// bound host ports, env, command) so updating an Engine's flags or switching
+// network/proxy mode recreates the container while keeping its volume.
+// portLabelPrefix records logical container port → host:port for host-network
+// containers where NetworkSettings.Ports is empty.
+const (
+	imageLabel      = "dev.getbarn.image"
+	specLabel       = "dev.getbarn.spec"
+	portLabelPrefix = "dev.getbarn.port."
+)
+
+// specFingerprint hashes the fields of spec that require container recreation
+// when changed.
+func specFingerprint(spec Spec) string {
+	b, _ := json.Marshal(struct {
+		Image       string
+		NetworkMode string
+		Host        string
+		HostPort    int
+		HostWebPort int
+		Port        int
+		ExtraPorts  []int
+		Env         []string
+		Cmd         []string
+	}{
+		Image:       spec.Image,
+		NetworkMode: spec.NetworkMode,
+		Host:        spec.Host,
+		HostPort:    spec.HostPort,
+		HostWebPort: spec.HostWebPort,
+		Port:        spec.Port,
+		ExtraPorts:  spec.ExtraPorts,
+		Env:         spec.Env,
+		Cmd:         spec.Cmd,
+	})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
+}
 
 // createdFrom is the image the inspected container was created from.
 func createdFrom(c inspected) string {
@@ -226,17 +270,21 @@ func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
 		return "", err
 	}
 	pulled := false
-	if exists && createdFrom(c) != spec.Image {
-		// Created from another image: pull the new one first, so the
-		// Service is never without a container for long, then remove the
-		// container (not its named volume) to create it again.
-		if err := e.Pull(ctx, spec.Image); err != nil {
-			return "", err
+	wantSpec := specFingerprint(spec)
+	if exists && (createdFrom(c) != spec.Image || c.Config.Labels[specLabel] != wantSpec) {
+		// Created from another image or container spec (flags, network
+		// mode, host port): pull the image first if changed, so the Service
+		// is never without a container for long, then remove the container
+		// (not its named volume) to create it again.
+		if createdFrom(c) != spec.Image {
+			if err := e.Pull(ctx, spec.Image); err != nil {
+				return "", err
+			}
+			pulled = true
 		}
-		pulled = true
 		err := e.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(spec.Name), url.Values{"force": {"1"}}, nil, nil)
 		if err != nil && !isStatus(err, http.StatusNotFound) {
-			return "", fmt.Errorf("removing container %s to create it from %s: %w", spec.Name, spec.Image, err)
+			return "", fmt.Errorf("removing container %s to recreate it: %w", spec.Name, err)
 		}
 		exists = false
 	}
@@ -257,6 +305,9 @@ func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
 			return "", fmt.Errorf("starting container %s: %w", spec.Name, err)
 		}
 	}
+	if spec.NetworkMode == "host" && spec.Host != "" && spec.HostPort != 0 {
+		return net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostPort)), nil
+	}
 	// The published port can change on every start (Docker picks a new
 	// one), so it is read after starting.
 	if c, err = e.inspect(ctx, spec.Name); err != nil {
@@ -270,28 +321,46 @@ func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
 }
 
 func (e *Docker) create(ctx context.Context, spec Spec) error {
-	// Loopback only, on ports the engine picks: Barn owns the Service's
-	// real port and forwards to this one.
-	bindings, exposed := map[string]any{}, map[string]any{}
-	for _, p := range append([]int{spec.Port}, spec.ExtraPorts...) {
-		port := strconv.Itoa(p) + "/tcp"
-		bindings[port] = []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}}
-		exposed[port] = map[string]any{}
+	host := map[string]any{}
+	labels := map[string]string{
+		imageLabel: spec.Image,
+		specLabel:  specFingerprint(spec),
 	}
-	host := map[string]any{"PortBindings": bindings}
-	if spec.Volume != "" {
-		host["Mounts"] = []map[string]string{{"Type": "volume", "Source": spec.Volume, "Target": spec.VolumeTarget}}
-	}
-	labels := map[string]string{imageLabel: spec.Image}
 	for k, v := range spec.Labels {
 		labels[k] = v
 	}
 	body := map[string]any{
-		"Image":        spec.Image,
-		"Env":          spec.Env,
-		"Labels":       labels,
-		"ExposedPorts": exposed,
-		"HostConfig":   host,
+		"Image":      spec.Image,
+		"Env":        spec.Env,
+		"Labels":     labels,
+		"HostConfig": host,
+	}
+	if spec.NetworkMode == "host" {
+		host["NetworkMode"] = "host"
+		bindHost := spec.Host
+		if bindHost == "" {
+			bindHost = "127.0.0.1"
+		}
+		if spec.HostPort != 0 {
+			labels[portLabelPrefix+strconv.Itoa(spec.Port)] = net.JoinHostPort(bindHost, strconv.Itoa(spec.HostPort))
+		}
+		if spec.HostWebPort != 0 && len(spec.ExtraPorts) > 0 {
+			labels[portLabelPrefix+strconv.Itoa(spec.ExtraPorts[0])] = net.JoinHostPort(bindHost, strconv.Itoa(spec.HostWebPort))
+		}
+	} else {
+		// Loopback only, on ports the engine picks: Barn owns the Service's
+		// real port and forwards to this one.
+		bindings, exposed := map[string]any{}, map[string]any{}
+		for _, p := range append([]int{spec.Port}, spec.ExtraPorts...) {
+			port := strconv.Itoa(p) + "/tcp"
+			bindings[port] = []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}}
+			exposed[port] = map[string]any{}
+		}
+		host["PortBindings"] = bindings
+		body["ExposedPorts"] = exposed
+	}
+	if spec.Volume != "" {
+		host["Mounts"] = []map[string]string{{"Type": "volume", "Source": spec.Volume, "Target": spec.VolumeTarget}}
 	}
 	if len(spec.Cmd) > 0 {
 		body["Cmd"] = spec.Cmd
@@ -362,6 +431,7 @@ func (e *Docker) Exec(ctx context.Context, name string, cmd []string) (Output, e
 	}
 	// The stream ends when the command exits, but the engine may record
 	// its exit code a moment later.
+	delay := 2 * time.Millisecond
 	for {
 		var inspected struct {
 			Running  bool
@@ -377,7 +447,10 @@ func (e *Docker) Exec(ctx context.Context, name string, cmd []string) (Output, e
 		select {
 		case <-ctx.Done():
 			return Output{}, ctx.Err()
-		case <-time.After(10 * time.Millisecond):
+		case <-time.After(delay):
+			if delay < 10*time.Millisecond {
+				delay = min(delay*2, 10*time.Millisecond)
+			}
 		}
 	}
 }

@@ -20,9 +20,7 @@ func (m *Manager) Unserve(ctx context.Context, name string) error {
 	s.mu.Lock()
 	s.unserved = true
 	s.mu.Unlock()
-	for _, ln := range s.listeners {
-		ln.Close()
-	}
+	s.closeListeners()
 	return s.stop(ctx, Stopped)
 }
 
