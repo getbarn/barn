@@ -16,6 +16,7 @@ import (
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
 	"github.com/caddyserver/caddy/v2/modules/caddytls"
 
 	"github.com/getbarn/barn/internal/rootdomain"
@@ -98,10 +99,12 @@ func (h *routeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, addr)
 	err = next.ServeHTTP(w, r)
-	if err != nil {
+	// A request its client gave up on fails too: that says nothing about the
+	// Process.
+	if err != nil && r.Context().Err() == nil {
 		if inv, ok := h.router.(UpstreamInvalidator); ok {
 			switch {
-			case isDialRefused(err):
+			case isDialError(err):
 				// A cached-ready Process may have temporarily closed its port to
 				// reload (e.g. nodemon, artisan serve, Vite config reload) or
 				// restarted on a new port: invalidate readiness, wait for it to
@@ -154,12 +157,12 @@ func (h *routeHandler) writeUpstreamError(w http.ResponseWriter, domain string, 
 	}
 }
 
-func isDialRefused(err error) bool {
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		return true
-	}
-	var opErr *net.OpError
-	return errors.As(err, &opErr) && opErr.Op == "dial"
+// isDialError reports whether reverse_proxy couldn't connect to the Process,
+// so it sent nothing. Caddy's DialError has no Unwrap: errors.Is and
+// errors.As can't see the ECONNREFUSED or *net.OpError inside it.
+func isDialError(err error) bool {
+	_, ok := errors.AsType[reverseproxy.DialError](err)
+	return ok
 }
 
 func isUpstreamReset(err error) bool {
