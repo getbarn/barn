@@ -20,7 +20,7 @@ git worktree add ../shop-checkout -b checkout
 - **A Bucket per worktree.** A Project that declares RustFS gives each worktree its own private Bucket, a copy of the main one's, plus any public or private Buckets the Project declares, so no worktree sees or deletes another's files. Databases and Buckets of removed worktrees are kept for 24 hours before they're dropped.
 - **An Env Patch, not an env rewrite.** Barn writes only the `.env` keys it owns (such as `APP_URL`, `DB_*`, `MAIL_*` and, with RustFS, `AWS_*`) and never touches the rest.
 - **Config for your AI tools.** `barn harness add claude` (or `t3`) merges Barn's instructions into your agent's config files without overwriting yours.
-- **A Dashboard** at `https://barn.localhost` (`barn.<Root Domain>`) with every Project, Process, Service and log.
+- **A Dashboard** at `https://barn.localhost` (`barn.<Root Domain>`) to open any Worktree, see what failed and why, read logs and review changes.
 
 ## Plugins
 
