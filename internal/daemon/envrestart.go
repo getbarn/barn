@@ -37,6 +37,7 @@ func (d *Daemon) restartRunningOf(s *served, cfg worktreeConfig, which func(reci
 	}
 	d.log.Info(why, "project", s.project, "dir", s.dir, "processes", names)
 	d.stopProcesses(s, names)
+	d.serveServices(cfg.Services)
 	d.warmDirectServices(s.ctx, cfg.Services)
 	for _, spec := range d.specs(s, cfg, procs) {
 		if _, err := d.startProcess(s, spec, true); err != nil {

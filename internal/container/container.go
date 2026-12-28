@@ -99,9 +99,11 @@ func Repository(image string) string {
 // whether --network=host containers share Barn's host loopback namespace.
 // Native Linux Docker, Rootless Docker >= 29.5, and Linux Podman do;
 // Docker Desktop (including WSL2) and older Rootless Docker do not, so Barn
-// falls back to bridge port publishing there.
+// falls back to bridge port publishing there. An error means the engine's
+// capabilities could not be determined (and callers must not assume bridge
+// fallback or cache the error).
 type HostNetworkSupport interface {
-	SupportsHostNetwork(ctx context.Context) bool
+	SupportsHostNetwork(ctx context.Context) (bool, error)
 }
 
 // SpecChecker is optionally implemented by an Engine to report whether an
@@ -109,6 +111,16 @@ type HostNetworkSupport interface {
 // fingerprint (used when adopting a container left running across restarts).
 type SpecChecker interface {
 	SpecMatches(ctx context.Context, spec Spec) (bool, error)
+}
+
+// VerifiedEngine is optionally implemented by an Engine that binds start,
+// inspection, execution, and stop operations to an inspected container ID
+// and expected Barn Service ownership label (dev.getbarn.service).
+type VerifiedEngine interface {
+	StartVerified(ctx context.Context, spec Spec) (id, addr string, err error)
+	InspectService(ctx context.Context, name, expectedService string, port int) (id, addr string, running bool, err error)
+	ExecVerified(ctx context.Context, name, expectedID, expectedService string, cmd []string) (Output, error)
+	StopVerified(ctx context.Context, name, expectedID, expectedService string) error
 }
 
 // ErrUnavailable means no container engine could be reached.

@@ -3,6 +3,7 @@ package container
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -140,32 +141,36 @@ type engineVersion struct {
 }
 
 // SupportsHostNetwork reports whether containers started with
-// NetworkMode: "host" share Barn's host loopback namespace.
-func (e *Docker) SupportsHostNetwork(ctx context.Context) bool {
+// NetworkMode: "host" share Barn's host loopback namespace. Transient or
+// cancelled /info or /version calls return an error without poisoning the
+// cached result.
+func (e *Docker) SupportsHostNetwork(ctx context.Context) (bool, error) {
 	if runtime.GOOS != "linux" {
-		return false
+		return false, nil
 	}
 	e.hostNetMu.Lock()
 	if e.hostNetKnown {
 		ok := e.hostNetOK
 		e.hostNetMu.Unlock()
-		return ok
+		return ok, nil
 	}
 	e.hostNetMu.Unlock()
 
 	var info engineInfo
 	if err := e.do(ctx, http.MethodGet, "/info", nil, nil, &info); err != nil {
-		return false
+		return false, err
 	}
 	var ver engineVersion
-	_ = e.do(ctx, http.MethodGet, "/version", nil, nil, &ver)
+	if err := e.do(ctx, http.MethodGet, "/version", nil, nil, &ver); err != nil {
+		return false, err
+	}
 
 	ok := supportsHostNetworkInfo(runtime.GOOS, info, ver)
 	e.hostNetMu.Lock()
 	e.hostNetKnown = true
 	e.hostNetOK = ok
 	e.hostNetMu.Unlock()
-	return ok
+	return ok, nil
 }
 
 func supportsHostNetworkInfo(goos string, info engineInfo, ver engineVersion) bool {
@@ -274,6 +279,7 @@ func (e *Docker) pull(ctx context.Context, image string) error {
 
 // inspected is the part of a container inspection Barn reads.
 type inspected struct {
+	ID     string `json:"Id"`
 	Config struct {
 		Image  string
 		Labels map[string]string
@@ -319,29 +325,34 @@ func isBarnContainer(c inspected, expectedService string) bool {
 		return false
 	}
 	if expectedService != "" {
-		if got := c.Config.Labels["dev.getbarn.service"]; got != "" && got != expectedService {
+		if got := c.Config.Labels["dev.getbarn.service"]; got != expectedService {
 			return false
 		}
 	}
 	return true
 }
 
-func (e *Docker) Running(ctx context.Context, name string, port int) (string, bool, error) {
+func (e *Docker) InspectService(ctx context.Context, name, expectedService string, port int) (string, string, bool, error) {
 	c, err := e.inspect(ctx, name)
 	if isStatus(err, http.StatusNotFound) {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
-	if !isBarnContainer(c, "") {
-		return "", false, fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", name)
+	if !isBarnContainer(c, expectedService) {
+		return "", "", false, fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", name)
 	}
 	if !c.State.Running {
-		return "", false, nil
+		return c.ID, "", false, nil
 	}
 	addr, _ := hostAddr(c, port)
-	return addr, true, nil
+	return c.ID, addr, true, nil
+}
+
+func (e *Docker) Running(ctx context.Context, name string, port int) (string, bool, error) {
+	_, addr, running, err := e.InspectService(ctx, name, "", port)
+	return addr, running, err
 }
 
 // SpecMatches reports whether an existing Barn-managed container matches
@@ -414,85 +425,138 @@ func createdFrom(c inspected) string {
 }
 
 func (e *Docker) Start(ctx context.Context, spec Spec) (string, error) {
-	c, err := e.inspect(ctx, spec.Name)
-	exists := err == nil
-	if err != nil && !isStatus(err, http.StatusNotFound) {
-		return "", err
-	}
+	_, addr, err := e.StartVerified(ctx, spec)
+	return addr, err
+}
+
+func (e *Docker) StartVerified(ctx context.Context, spec Spec) (string, string, error) {
 	pulled := false
 	wantSpec := specFingerprint(spec)
 	wantService := spec.Labels["dev.getbarn.service"]
-	if exists && !isBarnContainer(c, wantService) {
-		return "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
+	matchesSpec := func(c inspected) bool {
+		return createdFrom(c) == spec.Image && c.Config.Labels[specLabel] == wantSpec
 	}
-	if exists && (createdFrom(c) != spec.Image || c.Config.Labels[specLabel] != wantSpec) {
-		// Created from another image or container spec (flags, network
-		// mode, host port): pull the image first if changed, so the Service
-		// is never without a container for long, then gracefully stop a
-		// running container before removing it (preserving its named volume
-		// cleanly instead of force-killing a live database).
-		if createdFrom(c) != spec.Image {
+
+	var c inspected
+	var targetID string
+	for attempt := range 2 {
+		insp, err := e.inspect(ctx, spec.Name)
+		exists := err == nil
+		if err != nil && !isStatus(err, http.StatusNotFound) {
+			return "", "", err
+		}
+		if exists && !isBarnContainer(insp, wantService) {
+			return "", "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
+		}
+		if exists && !matchesSpec(insp) {
+			// Created from another image or container spec (flags, network
+			// mode, host port): pull the image first if changed, so the Service
+			// is never without a container for long, then gracefully stop a
+			// running container before removing it (preserving its named volume
+			// cleanly instead of force-killing a live database).
+			if createdFrom(insp) != spec.Image && !pulled {
+				if err := e.Pull(ctx, spec.Image); err != nil {
+					return "", "", err
+				}
+				pulled = true
+			}
+			id := cmp.Or(insp.ID, spec.Name)
+			if insp.State.Running {
+				if err := e.stopByID(ctx, id); err != nil {
+					return "", "", fmt.Errorf("stopping container %s before recreating it: %w", spec.Name, err)
+				}
+			}
+			err := e.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(id), nil, nil, nil)
+			if err != nil && !isStatus(err, http.StatusNotFound) {
+				return "", "", fmt.Errorf("removing container %s to recreate it: %w", spec.Name, err)
+			}
+			exists = false
+		}
+		if exists {
+			c = insp
+			targetID = cmp.Or(insp.ID, spec.Name)
+			break
+		}
+		if !pulled {
 			if err := e.Pull(ctx, spec.Image); err != nil {
-				return "", err
+				return "", "", err
 			}
 			pulled = true
 		}
-		if c.State.Running {
-			if err := e.Stop(ctx, spec.Name); err != nil {
-				return "", fmt.Errorf("stopping container %s before recreating it: %w", spec.Name, err)
-			}
-		}
-		err := e.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(spec.Name), nil, nil, nil)
-		if err != nil && !isStatus(err, http.StatusNotFound) {
-			return "", fmt.Errorf("removing container %s to recreate it: %w", spec.Name, err)
-		}
-		exists = false
-	}
-	if !exists {
-		if !pulled {
-			if err := e.Pull(ctx, spec.Image); err != nil {
-				return "", err
-			}
-		}
-		err := e.create(ctx, spec)
+		createdID, err := e.create(ctx, spec)
 		if isStatus(err, http.StatusConflict) {
-			// Another creator raced us: reinspect and confirm ownership before
-			// touching the conflicting container.
-			c, err = e.inspect(ctx, spec.Name)
+			// Another creator raced us: reinspect and apply the full Barn
+			// ownership, image, and spec fingerprint validation before adopting
+			// or recreating the conflicting container.
+			insp, err = e.inspect(ctx, spec.Name)
 			if err != nil {
-				return "", fmt.Errorf("inspecting conflicting container %s: %w", spec.Name, err)
+				return "", "", fmt.Errorf("inspecting conflicting container %s: %w", spec.Name, err)
 			}
-			if !isBarnContainer(c, wantService) {
-				return "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
+			if !isBarnContainer(insp, wantService) {
+				return "", "", fmt.Errorf("container %s already exists and wasn't created by Barn; remove or rename it first", spec.Name)
 			}
-		} else if err != nil {
-			return "", fmt.Errorf("creating container %s: %w", spec.Name, err)
-		} else {
-			c.State.Running = false
+			if !matchesSpec(insp) {
+				if attempt == 0 {
+					id := cmp.Or(insp.ID, spec.Name)
+					if insp.State.Running {
+						if err := e.stopByID(ctx, id); err != nil {
+							return "", "", fmt.Errorf("stopping conflicting container %s: %w", spec.Name, err)
+						}
+					}
+					if err := e.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(id), nil, nil, nil); err != nil && !isStatus(err, http.StatusNotFound) {
+						return "", "", fmt.Errorf("removing conflicting container %s: %w", spec.Name, err)
+					}
+					continue
+				}
+				return "", "", fmt.Errorf("conflicting container %s does not match the requested spec", spec.Name)
+			}
+			c = insp
+			targetID = cmp.Or(insp.ID, spec.Name)
+			break
 		}
+		if err != nil {
+			return "", "", fmt.Errorf("creating container %s: %w", spec.Name, err)
+		}
+		c = inspected{ID: createdID}
+		targetID = cmp.Or(createdID, spec.Name)
+		break
 	}
 	if !c.State.Running {
-		err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(spec.Name)+"/start", nil, nil, nil)
+		err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(targetID)+"/start", nil, nil, nil)
 		if err != nil {
-			return "", fmt.Errorf("starting container %s: %w", spec.Name, err)
+			return "", "", fmt.Errorf("starting container %s: %w", spec.Name, err)
 		}
 	}
+	// Always reinspect the started container by verified ID (including in host
+	// network mode) to confirm ownership, spec fingerprint, running state, and
+	// actual published address.
+	insp, err := e.inspect(ctx, targetID)
+	if err != nil {
+		return "", "", err
+	}
+	if !isBarnContainer(insp, wantService) {
+		return "", "", fmt.Errorf("container %s wasn't created by Barn; refusing to use it", spec.Name)
+	}
+	if !matchesSpec(insp) {
+		return "", "", fmt.Errorf("container %s no longer matches the requested spec", spec.Name)
+	}
+	if !insp.State.Running {
+		return insp.ID, "", fmt.Errorf("container %s exited immediately after start: %w", spec.Name, ErrNotRunning)
+	}
+	addr, ok := hostAddr(insp, spec.Port)
+	if !ok || addr == "" {
+		return insp.ID, "", fmt.Errorf("container %s doesn't publish port %d", spec.Name, spec.Port)
+	}
 	if spec.NetworkMode == "host" && spec.Host != "" && spec.HostPort != 0 {
-		return net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostPort)), nil
+		wantAddr := net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostPort))
+		if addr != wantAddr {
+			return insp.ID, "", fmt.Errorf("container %s maps port %d to %s, want %s", spec.Name, spec.Port, addr, wantAddr)
+		}
 	}
-	// The published port can change on every start (Docker picks a new
-	// one), so it is read after starting.
-	if c, err = e.inspect(ctx, spec.Name); err != nil {
-		return "", err
-	}
-	addr, ok := hostAddr(c, spec.Port)
-	if !ok {
-		return "", fmt.Errorf("container %s doesn't publish port %d", spec.Name, spec.Port)
-	}
-	return addr, nil
+	return insp.ID, addr, nil
 }
 
-func (e *Docker) create(ctx context.Context, spec Spec) error {
+func (e *Docker) create(ctx context.Context, spec Spec) (string, error) {
 	host := map[string]any{}
 	labels := map[string]string{
 		imageLabel: spec.Image,
@@ -537,29 +601,66 @@ func (e *Docker) create(ctx context.Context, spec Spec) error {
 	if len(spec.Cmd) > 0 {
 		body["Cmd"] = spec.Cmd
 	}
-	return e.do(ctx, http.MethodPost, "/containers/create", url.Values{"name": {spec.Name}}, body, nil)
+	var created struct {
+		Id string `json:"Id"`
+	}
+	err := e.do(ctx, http.MethodPost, "/containers/create", url.Values{"name": {spec.Name}}, body, &created)
+	return created.Id, err
 }
 
-func (e *Docker) Stop(ctx context.Context, name string) error {
-	c, err := e.inspect(ctx, name)
-	if isStatus(err, http.StatusNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !isBarnContainer(c, "") {
-		return fmt.Errorf("container %s wasn't created by Barn; refusing to stop it", name)
-	}
-	if !c.State.Running {
-		return nil
-	}
-	err = e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/stop",
+func (e *Docker) stopByID(ctx context.Context, id string) error {
+	err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/stop",
 		url.Values{"t": {strconv.Itoa(int(StopTimeout.Seconds()))}}, nil, nil)
 	if isStatus(err, http.StatusNotFound) {
 		return nil
 	}
 	return err
+}
+
+func (e *Docker) Stop(ctx context.Context, name string) error {
+	return e.StopVerified(ctx, name, "", "")
+}
+
+func (e *Docker) StopVerified(ctx context.Context, name, expectedID, expectedService string) error {
+	target := name
+	c, err := e.inspect(ctx, name)
+	if isStatus(err, http.StatusNotFound) {
+		if expectedID == "" {
+			return nil
+		}
+		c, err = e.inspect(ctx, expectedID)
+		if isStatus(err, http.StatusNotFound) {
+			return nil
+		}
+		target = expectedID
+	}
+	if err != nil {
+		return err
+	}
+	if !isBarnContainer(c, expectedService) {
+		return fmt.Errorf("container %s wasn't created by Barn; refusing to stop it", target)
+	}
+	if expectedID != "" && c.ID != "" && c.ID != expectedID {
+		// Container at name was replaced by another container; check whether
+		// our original verified container ID still exists and stop it instead
+		// if so, without silently stopping an unrelated replacement.
+		orig, oerr := e.inspect(ctx, expectedID)
+		if oerr == nil && isBarnContainer(orig, expectedService) {
+			if !orig.State.Running {
+				return nil
+			}
+			return e.stopByID(ctx, orig.ID)
+		}
+		if oerr != nil && !isStatus(oerr, http.StatusNotFound) {
+			return oerr
+		}
+		// Original container is gone; stop the current Barn-owned container
+		// for the same Service if it is running.
+	}
+	if !c.State.Running {
+		return nil
+	}
+	return e.stopByID(ctx, cmp.Or(c.ID, target))
 }
 
 // Remove deletes the named container, stopping it first, and its named
@@ -584,8 +685,35 @@ func (e *Docker) Remove(ctx context.Context, name, volume string) error {
 // reads its output, then asks the engine how it exited. Without a TTY the
 // engine sends stdout and stderr multiplexed on one stream (demux).
 func (e *Docker) Exec(ctx context.Context, name string, cmd []string) (Output, error) {
+	return e.ExecVerified(ctx, name, "", "", cmd)
+}
+
+// ExecVerified verifies Barn container ownership, expected Service identity,
+// and (when provided) exact container ID before binding exec creation to the
+// verified container ID.
+func (e *Docker) ExecVerified(ctx context.Context, name, expectedID, expectedService string, cmd []string) (Output, error) {
+	if len(cmd) == 0 {
+		return Output{}, fmt.Errorf("running empty command in container %s", name)
+	}
+	c, err := e.inspect(ctx, name)
+	if err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name, errors.Join(ErrNotRunning, err))
+		}
+		return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name, err)
+	}
+	if !isBarnContainer(c, expectedService) {
+		return Output{}, fmt.Errorf("container %s wasn't created by Barn; refusing to run %s in it", name, cmd[0])
+	}
+	if expectedID != "" && c.ID != "" && c.ID != expectedID {
+		return Output{}, fmt.Errorf("container %s identity changed before running %s: %w", name, cmd[0], ErrNotRunning)
+	}
+	if !c.State.Running {
+		return Output{}, fmt.Errorf("running %s in container %s: %w", cmd[0], name, ErrNotRunning)
+	}
+	targetID := cmp.Or(c.ID, name)
 	var created struct{ Id string }
-	err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/exec", nil,
+	err = e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(targetID)+"/exec", nil,
 		map[string]any{"Cmd": cmd, "AttachStdout": true, "AttachStderr": true}, &created)
 	if err != nil {
 		if isStatus(err, http.StatusNotFound) || isStatus(err, http.StatusConflict) {

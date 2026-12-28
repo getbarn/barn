@@ -286,6 +286,11 @@ const (
 	StateStopped State = "stopped"
 )
 
+// ErrStopped is returned by WaitAddr when the Process has been stopped (or is
+// stopping), telling callers such as the proxy Router to re-resolve any
+// replacement Process instead of forwarding to the dying run.
+var ErrStopped = errors.New("Process was stopped")
+
 // Process is one supervised Process. It keeps its identity across crash
 // restarts; each start of its command is a run.
 type Process struct {
@@ -302,6 +307,7 @@ type Process struct {
 	crashes []time.Time // when it crashed, within the last CrashWindow
 	timer   clock.Timer // the pending restart, if any
 	stopped bool        // stop was called; nothing restarts it any more
+	stopCh  chan struct{}
 }
 
 // run is one start of a Process's command.
@@ -323,7 +329,13 @@ type run struct {
 }
 
 func (s *Supervisor) start(group string, spec Spec) (*Process, error) {
-	p := &Process{s: s, group: group, spec: spec, log: s.log.With("group", group, "process", spec.Name)}
+	p := &Process{
+		s:      s,
+		group:  group,
+		spec:   spec,
+		log:    s.log.With("group", group, "process", spec.Name),
+		stopCh: make(chan struct{}),
+	}
 	_, o := s.ensureOutput(group, spec.Name)
 	o.setFile(spec.LogFile, s.opts)
 	for _, note := range spec.Notes {
@@ -511,8 +523,8 @@ func (p *Process) Command() string {
 }
 
 // ReadyAddr returns the loopback address of the Process's current run if it
-// is running, already verified ready, and hasn't exited. This is the zero-
-// allocation fast path for requests to an already-started Process.
+// is running, already verified ready, and hasn't stopped or exited. This is
+// the zero-allocation fast path for requests to an already-started Process.
 func (p *Process) ReadyAddr() (string, bool) {
 	p.mu.Lock()
 	r, state, stopped := p.run, p.state, p.stopped
@@ -529,6 +541,12 @@ func (p *Process) ReadyAddr() (string, bool) {
 	ready := r.ready
 	r.probeMu.Unlock()
 	if !ready {
+		return "", false
+	}
+	p.mu.Lock()
+	stillCurrent := !p.stopped && p.state == StateRunning && p.run == r
+	p.mu.Unlock()
+	if !stillCurrent {
 		return "", false
 	}
 	select {
@@ -570,39 +588,79 @@ func (p *Process) WaitUp(ctx context.Context) error {
 // WaitUp) and returns the loopback address of the ready run. If the run was
 // previously marked ready, WaitAddr verifies the socket still accepts
 // connections and re-probes if a self-restarting dev server temporarily
-// closed its listening socket.
+// closed its listening socket. Returns ErrStopped if the Process is stopping
+// or stopped so callers never route to a dying run.
 func (p *Process) WaitAddr(ctx context.Context) (string, error) {
-	p.mu.Lock()
-	r, state := p.run, p.state
-	p.mu.Unlock()
-	switch {
-	case state == StateFailed:
-		return "", fmt.Errorf("Process %q has failed: it crashed %d times within %g minutes; see its output with `barn logs %s`",
-			p.spec.Name, MaxCrashes, CrashWindow.Minutes(), p.spec.Name)
-	case r == nil:
-		return "", fmt.Errorf("Process %q is %s", p.spec.Name, state)
-	}
-	select {
-	case <-r.procDone:
-		<-r.exited
-		return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
-			p.spec.Name, r.port, r.exitErr)
-	default:
-	}
+	for {
+		p.mu.Lock()
+		r, state, stopped := p.run, p.state, p.stopped
+		p.mu.Unlock()
+		switch {
+		case stopped:
+			return "", ErrStopped
+		case state == StateFailed:
+			return "", fmt.Errorf("Process %q has failed: it crashed %d times within %g minutes; see its output with `barn logs %s`",
+				p.spec.Name, MaxCrashes, CrashWindow.Minutes(), p.spec.Name)
+		case r == nil:
+			return "", fmt.Errorf("Process %q is %s", p.spec.Name, state)
+		}
+		select {
+		case <-r.procDone:
+			<-r.exited
+			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+				p.spec.Name, r.port, r.exitErr)
+		default:
+		}
 
-	r.probeMu.Lock()
-	wasReady := r.ready
-	r.probeMu.Unlock()
-	if wasReady {
-		// Quick verification without /proc scan: if the process is still
-		// listening, return at once; if it closed its port to reload, reset
-		// readiness and wait for it to bind again.
-		dctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
-		var d net.Dialer
-		conn, err := d.DialContext(dctx, "tcp", r.addr)
-		cancel()
-		if err == nil {
-			conn.Close()
+		r.probeMu.Lock()
+		wasReady := r.ready
+		r.probeMu.Unlock()
+		if wasReady {
+			// Quick verification without /proc scan: if the process is still
+			// listening and hasn't been stopped or replaced, return at once; if
+			// it closed its port to reload, reset readiness and wait again.
+			dctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+			var d net.Dialer
+			conn, err := d.DialContext(dctx, "tcp", r.addr)
+			cancel()
+			if err == nil {
+				conn.Close()
+				p.mu.Lock()
+				stillStopped := p.stopped
+				stillCurrent := p.run == r && p.state == StateRunning
+				p.mu.Unlock()
+				if stillStopped {
+					return "", ErrStopped
+				}
+				if !stillCurrent {
+					continue
+				}
+				select {
+				case <-r.procDone:
+					<-r.exited
+					return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+						p.spec.Name, r.port, r.exitErr)
+				default:
+					return r.addr, nil
+				}
+			}
+			p.InvalidateReady(r.addr)
+		}
+
+		readyCh := p.beginProbe(r)
+		select {
+		case <-readyCh:
+			p.endProbe(r)
+			p.mu.Lock()
+			stillStopped := p.stopped
+			stillCurrent := p.run == r && p.state == StateRunning
+			p.mu.Unlock()
+			if stillStopped {
+				return "", ErrStopped
+			}
+			if !stillCurrent {
+				continue
+			}
 			select {
 			case <-r.procDone:
 				<-r.exited
@@ -611,30 +669,19 @@ func (p *Process) WaitAddr(ctx context.Context) (string, error) {
 			default:
 				return r.addr, nil
 			}
-		}
-		p.InvalidateReady(r.addr)
-	}
-
-	readyCh := p.beginProbe(r)
-	defer p.endProbe(r)
-
-	select {
-	case <-readyCh:
-		select {
+		case <-p.stopCh:
+			p.endProbe(r)
+			return "", ErrStopped
 		case <-r.procDone:
+			p.endProbe(r)
 			<-r.exited
 			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
 				p.spec.Name, r.port, r.exitErr)
-		default:
-			return r.addr, nil
+		case <-ctx.Done():
+			p.endProbe(r)
+			return "", fmt.Errorf("Process %q did not accept connections on port %d: %w",
+				p.spec.Name, r.port, context.Cause(ctx))
 		}
-	case <-r.procDone:
-		<-r.exited
-		return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
-			p.spec.Name, r.port, r.exitErr)
-	case <-ctx.Done():
-		return "", fmt.Errorf("Process %q did not accept connections on port %d: %w",
-			p.spec.Name, r.port, context.Cause(ctx))
 	}
 }
 
@@ -741,10 +788,13 @@ func (p *Process) stop(ctx context.Context) {
 	p.mu.Lock()
 	// Stopping a Process that was running, or about to restart, is an
 	// event; stopping one that failed or was already stopped isn't.
-	if !p.stopped && (p.state == StateRunning || p.state == StateRestarting) {
-		defer p.emitStopped()
+	if !p.stopped {
+		if p.state == StateRunning || p.state == StateRestarting {
+			defer p.emitStopped()
+		}
+		p.stopped = true
+		close(p.stopCh)
 	}
-	p.stopped = true
 	if p.timer != nil {
 		p.timer.Stop()
 		p.timer = nil

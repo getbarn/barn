@@ -86,6 +86,7 @@ func (d *Daemon) up(ctx context.Context, s *served, proc *recipe.Process) error 
 		if envChanged {
 			d.restartForEnv(s, cfg)
 		}
+		d.serveServices(cfg.Services)
 		d.warmDirectServices(ctx, cfg.Services)
 		_, err = d.startProcess(s, d.specs(s, cfg, []recipe.Process{*proc})[0], true)
 		return err

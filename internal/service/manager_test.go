@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -843,5 +844,389 @@ func TestAdoptedDirectServicePreservesIPv6CompanionListener(t *testing.T) {
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil || line != "+PONG\r\n" {
 		t.Fatalf("IPv6 PING = %q, %v; want +PONG", line, err)
+	}
+}
+
+type delayedPrepareEngine struct {
+	*containertest.Fake
+	mu           sync.Mutex
+	blockFirst   bool
+	prepareHit   chan struct{}
+	releasePrep  chan struct{}
+	failReady    bool
+	startedPorts []int
+}
+
+func (e *delayedPrepareEngine) Running(ctx context.Context, name string, port int) (string, bool, error) {
+	e.mu.Lock()
+	shouldBlock := e.blockFirst
+	if shouldBlock {
+		e.blockFirst = false
+	}
+	e.mu.Unlock()
+	if shouldBlock {
+		close(e.prepareHit)
+		<-e.releasePrep
+	}
+	return e.Fake.Running(ctx, name, port)
+}
+
+func (e *delayedPrepareEngine) Start(ctx context.Context, spec container.Spec) (string, error) {
+	e.mu.Lock()
+	e.startedPorts = append(e.startedPorts, spec.HostPort)
+	e.mu.Unlock()
+	return e.Fake.Start(ctx, spec)
+}
+
+func (e *delayedPrepareEngine) Exec(ctx context.Context, name string, cmd []string) (container.Output, error) {
+	e.mu.Lock()
+	fail := e.failReady
+	e.mu.Unlock()
+	if fail {
+		return container.Output{ExitCode: 1, Stderr: []byte("initializing")}, nil
+	}
+	return container.Output{ExitCode: 0}, nil
+}
+
+func TestDelayedPrepareDoesNotLoseInitializingReservations(t *testing.T) {
+	t.Parallel()
+	eng := &delayedPrepareEngine{
+		Fake:        containertest.New(),
+		blockFirst:  true,
+		prepareHit:  make(chan struct{}),
+		releasePrep: make(chan struct{}),
+		failReady:   true,
+	}
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+[[ready]]
+kind = "command"
+command = ["true"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTestPort(t)
+	mgr := service.New(service.Options{
+		Engine:       eng,
+		Clock:        clock.Real(),
+		Hosts:        []string{"127.0.0.1"},
+		Prefix:       "test-delayed-prep",
+		StartTimeout: 5 * time.Second,
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: port})
+	<-eng.prepareHit
+	// Release prepare only AFTER first Up cancels mid-waitReady? Wait: prepare
+	// already holds s.lifecycle while blocked in Running, so release prepare
+	// first to simulate a brand new container, OR test Up winning lifecycle
+	// before prepare: instead block prepare BEFORE lifecycle by delaying its
+	// inspection after a quick first return — wait, here we let prepare finish
+	// as not-running, then verify a second delayed prepare isn't possible; to
+	// truly reproduce Astra H1 (Up wins s.lifecycle before prepare runs), we
+	// test with HoldStarts/Up racing Serve directly.
+	close(eng.releasePrep)
+
+	// Start Up and cancel during waitReady so container stays initializing with
+	// reservations held.
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel1()
+	if err := mgr.Up(ctx1, "redis:7"); err == nil {
+		t.Fatal("first Up succeeded while readiness probe fails")
+	}
+
+	// Now retry Up while still initializing, then let readiness succeed.
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel2()
+	if err := mgr.Up(ctx2, "redis:7"); err == nil {
+		t.Fatal("second Up succeeded while readiness probe fails")
+	}
+
+	eng.mu.Lock()
+	eng.failReady = false
+	eng.mu.Unlock()
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("third Up after ready: %v", err)
+	}
+
+	eng.mu.Lock()
+	ports := slices.Clone(eng.startedPorts)
+	eng.mu.Unlock()
+	if len(ports) < 2 {
+		t.Fatalf("expected >= 2 starts, got %v", ports)
+	}
+	for i := 1; i < len(ports); i++ {
+		if ports[i] != ports[0] {
+			t.Fatalf("backend port changed across initializing retries: %v (want consistent %d)", ports, ports[0])
+		}
+	}
+}
+
+type asyncLateStartEngine struct {
+	*containertest.Fake
+	startEntered chan struct{}
+	finishStart  chan struct{}
+}
+
+func (e *asyncLateStartEngine) Start(_ context.Context, spec container.Spec) (string, error) {
+	// Intentionally ignore ctx cancellation to simulate an engine that already
+	// accepted the create/start request and completes asynchronously.
+	select {
+	case <-e.startEntered:
+	default:
+		close(e.startEntered)
+	}
+	<-e.finishStart
+	return e.Fake.Start(context.Background(), spec)
+}
+
+func TestCancelledAsyncStartDrainedByManagerClose(t *testing.T) {
+	t.Parallel()
+	eng := &asyncLateStartEngine{
+		Fake:         containertest.New(),
+		startEntered: make(chan struct{}),
+		finishStart:  make(chan struct{}),
+	}
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTestPort(t)
+	mgr := service.New(service.Options{
+		Engine:       eng,
+		Clock:        clock.Real(),
+		Hosts:        []string{"127.0.0.1"},
+		Prefix:       "test-async-start",
+		StartTimeout: 5 * time.Second,
+	})
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: port})
+
+	upCtx, cancelUp := context.WithCancel(context.Background())
+	upErr := make(chan error, 1)
+	go func() {
+		upErr <- mgr.Up(upCtx, "redis:7")
+	}()
+	<-eng.startEntered
+	cancelUp()
+	if err := <-upErr; err == nil {
+		t.Fatal("cancelled Up succeeded unexpectedly")
+	}
+
+	// Complete the async Start AFTER Manager.Close starts; Manager.Close must
+	// wait for Start to return and stop the late-starting container.
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		mgr.Close(context.Background())
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(eng.finishStart)
+	<-closeDone
+
+	if eng.IsRunning("test-async-start-redis-7") {
+		t.Fatal("late-starting container remained running after Manager.Close")
+	}
+}
+
+type failReadyDirectEngine struct {
+	*containertest.Fake
+	mu          sync.Mutex
+	failReady   bool
+	failRunning error
+}
+
+func (e *failReadyDirectEngine) Running(ctx context.Context, name string, port int) (string, bool, error) {
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
+	}
+	e.mu.Lock()
+	err := e.failRunning
+	e.mu.Unlock()
+	if err != nil {
+		return "", false, err
+	}
+	return e.Fake.Running(ctx, name, port)
+}
+
+func (e *failReadyDirectEngine) Exec(ctx context.Context, name string, cmd []string) (container.Output, error) {
+	e.mu.Lock()
+	fail := e.failReady
+	e.mu.Unlock()
+	if fail {
+		return container.Output{ExitCode: 1, Stderr: []byte("booting")}, nil
+	}
+	return container.Output{ExitCode: 0}, nil
+}
+
+func TestDirectModeCancelledOrInspectFailRetainsOwnership(t *testing.T) {
+	t.Parallel()
+	eng := &failReadyDirectEngine{
+		Fake:      containertest.New(),
+		failReady: true,
+	}
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+[[ready]]
+kind = "command"
+command = ["true"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTestPort(t)
+	mgr := service.New(service.Options{
+		Engine:       eng,
+		Clock:        clock.Real(),
+		Hosts:        []string{"127.0.0.1"},
+		Prefix:       "test-direct-own",
+		Proxy:        func() bool { return false },
+		StartTimeout: 5 * time.Second,
+	})
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: port})
+
+	// 1. First Up starts direct container and times out in waitReady (container
+	// stays running and active).
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel1()
+	if err := mgr.Up(ctx1, "redis:7"); err == nil {
+		t.Fatal("first Up succeeded while probe fails")
+	}
+	if !eng.IsRunning("test-direct-own-redis-7") {
+		t.Fatal("direct container should remain running after waitReady timeout")
+	}
+
+	// 2. Second Up with already-cancelled context must NOT clear ownership.
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := mgr.Up(cancelledCtx, "redis:7"); err == nil {
+		t.Fatal("cancelled Up succeeded")
+	}
+
+	// 3. Third Up with transient Running inspection failure must NOT report
+	// "port is already in use" or clear ownership.
+	eng.mu.Lock()
+	eng.failRunning = errors.New("transient inspect failure")
+	eng.mu.Unlock()
+	if err := mgr.Up(context.Background(), "redis:7"); err == nil || strings.Contains(err.Error(), "already in use") {
+		t.Fatalf("Up during inspect failure = %v, want non-port-conflict error", err)
+	}
+
+	// 4. Restore engine availability; Manager.Close must still know about and
+	// stop the direct container.
+	eng.mu.Lock()
+	eng.failRunning = nil
+	eng.mu.Unlock()
+	mgr.Close(context.Background())
+	if eng.IsRunning("test-direct-own-redis-7") {
+		t.Fatal("direct container remained running after Manager.Close")
+	}
+}
+
+type emptyAddrEngine struct {
+	*containertest.Fake
+}
+
+func (e *emptyAddrEngine) Running(ctx context.Context, name string, port int) (string, bool, error) {
+	_, running, err := e.Fake.Running(ctx, name, port)
+	if !running || err != nil {
+		return "", running, err
+	}
+	// Simulate an engine returning an empty published address while running.
+	return "", true, nil
+}
+
+func TestWaitReadyRejectsEmptyPublishedAddress(t *testing.T) {
+	t.Parallel()
+	eng := &emptyAddrEngine{Fake: containertest.New()}
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTestPort(t)
+	mgr := service.New(service.Options{
+		Engine:       eng,
+		Clock:        clock.Real(),
+		Hosts:        []string{"127.0.0.1"},
+		Prefix:       "test-empty-addr",
+		StartTimeout: 300 * time.Millisecond,
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: port})
+
+	if err := mgr.Up(context.Background(), "redis:7"); err == nil {
+		t.Fatal("Up succeeded when Running returned an empty published address")
+	}
+}
+
+func TestUnserveFailedStopRetainedForManagerClose(t *testing.T) {
+	t.Parallel()
+	eng := containertest.New()
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTestPort(t)
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-unserve-retain",
+	})
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: port})
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+
+	// Make Stop fail during Unserve.
+	eng.SetUnavailable(errors.New("socket down"))
+	if err := mgr.Unserve(context.Background(), "redis:7"); err == nil {
+		t.Fatal("Unserve succeeded while engine unavailable")
+	}
+	if !eng.IsRunning("test-unserve-retain-redis-7") {
+		t.Fatal("container stopped unexpectedly while engine unavailable")
+	}
+
+	// Restore engine and Close Manager: the retained unserved container must
+	// still be stopped cleanly.
+	eng.SetUnavailable(nil)
+	mgr.Close(context.Background())
+	if eng.IsRunning("test-unserve-retain-redis-7") {
+		t.Fatal("unserved container orphaned after Manager.Close")
 	}
 }

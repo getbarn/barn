@@ -33,6 +33,9 @@ type Config struct {
 	Password string
 	// Database is the database to connect to.
 	Database string
+	// Replication, when non-empty (e.g. "true" or "database"), requests a
+	// PostgreSQL replication connection via the StartupMessage parameter.
+	Replication string
 }
 
 // Error is an error the server reported (an ErrorResponse).
@@ -189,7 +192,11 @@ func (c *Conn) cancel() {
 // first ReadyForQuery.
 func (c *Conn) startup() error {
 	params := cstring("user") + cstring(c.cfg.User) + cstring("database") + cstring(c.cfg.Database) +
-		cstring("client_encoding") + cstring("UTF8") + "\x00"
+		cstring("client_encoding") + cstring("UTF8")
+	if c.cfg.Replication != "" {
+		params += cstring("replication") + cstring(c.cfg.Replication)
+	}
+	params += "\x00"
 	msg := make([]byte, 8, 8+len(params))
 	binary.BigEndian.PutUint32(msg[0:], uint32(8+len(params)))
 	binary.BigEndian.PutUint32(msg[4:], protocolVersion)

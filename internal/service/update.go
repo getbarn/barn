@@ -26,10 +26,13 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 	s.mu.Lock()
 	svc.Port = s.Service.Port // it listens there already
 	prev := s.spec
-	active := s.state == Running || s.containerActive
+	active := s.state == Running || s.containerActive || s.startOp != nil
 	s.mu.Unlock()
 
-	useHostNet := m.hostNetwork(ctx, svc)
+	useHostNet, err := m.hostNetwork(ctx, svc)
+	if err != nil {
+		return fmt.Errorf("checking host networking for Service %s: %w", s.Name(), err)
+	}
 	var spec container.Spec
 	if useHostNet && prev.NetworkMode == "host" {
 		// Compare using the container's current allocated host/ports so an

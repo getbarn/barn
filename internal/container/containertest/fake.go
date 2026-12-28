@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/getbarn/barn/internal/container"
 )
@@ -255,10 +256,13 @@ func (f *Fake) SetHostNetworkSupport(supported bool) {
 }
 
 // SupportsHostNetwork implements container.HostNetworkSupport.
-func (f *Fake) SupportsHostNetwork(context.Context) bool {
+func (f *Fake) SupportsHostNetwork(context.Context) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return !f.disableHostNetwork
+	if f.unavailable != nil {
+		return false, f.unavailable
+	}
+	return !f.disableHostNetwork, nil
 }
 
 // SpecMatches implements container.SpecChecker.
@@ -414,11 +418,29 @@ func (f *Fake) stop(c *fakeContainer) {
 	c.ln, c.extra = nil, nil
 	f.mu.Unlock()
 	if ln != nil {
+		shutdownListener(ln)
 		ln.Close()
 		for _, l := range extra {
+			shutdownListener(l)
 			l.Close()
 		}
 		conns.closeAll()
+	}
+}
+
+// shutdownListener transitions the underlying kernel TCP socket out of LISTEN
+// state immediately so concurrent dials get ECONNREFUSED even if a forked
+// child process in a parallel test briefly holds an inherited fd before exec.
+func shutdownListener(ln net.Listener) {
+	if tl, ok := ln.(*trackingListener); ok {
+		ln = tl.Listener
+	}
+	if tcpLn, ok := ln.(*net.TCPListener); ok {
+		if raw, err := tcpLn.SyscallConn(); err == nil {
+			_ = raw.Control(func(fd uintptr) {
+				_ = syscall.Shutdown(int(fd), syscall.SHUT_RDWR)
+			})
+		}
 	}
 }
 

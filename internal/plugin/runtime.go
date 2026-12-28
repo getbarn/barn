@@ -229,10 +229,10 @@ func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[s
 
 		rt.mu.Lock()
 		delete(rt.inflight, key)
-		// Never cache failed executions (such as a transiently missing WASM
-		// module or I/O error) and only publish results whose observed
+		// Never cache failed executions, invalid JSON, or SDK error responses
+		// ({"error": "..."}), and only publish results whose observed
 		// dependencies still match.
-		if runErr == nil && unchanged(reads) {
+		if runErr == nil && cacheableOutput(out) && unchanged(reads) {
 			if rt.results[p.Name] == nil {
 				rt.results[p.Name] = map[string]result{}
 			} else if len(rt.results[p.Name]) >= runtimeResultLimit {
@@ -243,6 +243,26 @@ func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[s
 		rt.mu.Unlock()
 		close(call.done)
 		return out, reads, runErr
+	}
+}
+
+// cacheableOutput reports whether a module's stdout is valid JSON and does not
+// carry an SDK error envelope, so transient or file-independent SDK errors are
+// never pinned in the result cache.
+func cacheableOutput(out []byte) bool {
+	var env struct {
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(out, &env); err != nil {
+		return false
+	}
+	switch v := env.Error.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	default:
+		return false
 	}
 }
 

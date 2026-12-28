@@ -73,6 +73,28 @@ func TestRuntimeDoesNotCacheTransientExecutionErrors(t *testing.T) {
 	}
 }
 
+func TestCacheableOutputRejectsSDKErrorsAndInvalidJSON(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{name: "valid recipe response", out: `{"layer":{}}`, want: true},
+		{name: "empty error string", out: `{"error":"","layer":{}}`, want: true},
+		{name: "null error", out: `{"error":null}`, want: true},
+		{name: "sdk string error", out: `{"error":"broken"}`, want: false},
+		{name: "sdk object error", out: `{"error":{"message":"broken"}}`, want: false},
+		{name: "invalid json", out: `not-json`, want: false},
+		{name: "empty stdout", out: ``, want: false},
+	}
+	for _, tc := range cases {
+		if got := cacheableOutput([]byte(tc.out)); got != tc.want {
+			t.Errorf("%s: cacheableOutput(%q) = %v, want %v", tc.name, tc.out, got, tc.want)
+		}
+	}
+}
+
 func BenchmarkResolveDirCached(b *testing.B) {
 	dir := b.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "barn.toml"), []byte("name = \"shop\"\n[processes.web]\ncommand = \"echo hi\"\nprimary = true\n"), 0o644); err != nil {

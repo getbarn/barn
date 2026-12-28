@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -174,6 +175,46 @@ func TestWaitAddrWaitsAcrossSelfRestartingListener(t *testing.T) {
 		t.Fatalf("dial after WaitAddr during reload: %v", err)
 	}
 	c.Close()
+}
+
+func TestWaitAddrReturnsErrStoppedOnStoppingProcess(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	r := &run{
+		port:     port,
+		addr:     ln.Addr().String(),
+		procDone: make(chan struct{}),
+		exited:   make(chan struct{}),
+		ready:    true,
+		readyCh:  make(chan struct{}),
+	}
+	close(r.readyCh)
+	p := &Process{
+		spec:   Spec{Name: "web"},
+		state:  StateRunning,
+		run:    r,
+		stopCh: make(chan struct{}),
+	}
+
+	// Simulate p.stop() marking stopped while the old process still listens on
+	// its TCP port during SIGTERM grace period.
+	p.mu.Lock()
+	p.stopped = true
+	close(p.stopCh)
+	p.mu.Unlock()
+
+	if addr, ready := p.ReadyAddr(); ready {
+		t.Fatalf("ReadyAddr returned (%q, true) on stopping process", addr)
+	}
+	if addr, err := p.WaitAddr(context.Background()); !errors.Is(err, ErrStopped) {
+		t.Fatalf("WaitAddr on stopping process = (%q, %v), want ErrStopped", addr, err)
+	}
 }
 
 func BenchmarkReadyAddr(b *testing.B) {

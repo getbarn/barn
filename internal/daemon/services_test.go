@@ -2,16 +2,26 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 
 	"github.com/getbarn/barn/internal/api"
 	"github.com/getbarn/barn/internal/clock"
+	"github.com/getbarn/barn/internal/config"
 	"github.com/getbarn/barn/internal/container"
 	"github.com/getbarn/barn/internal/container/containertest"
 	"github.com/getbarn/barn/internal/engine"
+	"github.com/getbarn/barn/internal/paths"
+	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/recipe"
+	"github.com/getbarn/barn/internal/registry"
 	"github.com/getbarn/barn/internal/service"
 )
 
@@ -60,7 +70,7 @@ kind = "redis-ping"
 	t.Cleanup(func() { mgr.Close(context.Background()) })
 	mgr.Serve(service.Service{Engine: m, Version: "7", Port: port})
 
-	d := &Daemon{services: mgr}
+	d := &Daemon{services: mgr, log: slog.New(slog.DiscardHandler)}
 	done := make(chan error, 1)
 	go func() {
 		_, err := d.controlServices(context.Background(), "up", api.ServiceRequest{Name: "redis:7"})
@@ -90,5 +100,164 @@ kind = "redis-ping"
 	}
 	if err := <-done; err == nil {
 		t.Fatal("controlServices succeeded after concurrent Unserve, want error")
+	}
+}
+
+type failStopNamedEngine struct {
+	*containertest.Fake
+	failName string
+}
+
+func (e *failStopNamedEngine) Stop(ctx context.Context, name string) error {
+	if name == e.failName {
+		return errors.New("stop failed for " + name)
+	}
+	return e.Fake.Stop(ctx, name)
+}
+
+func TestUpdateServicesRollsBackOnFailure(t *testing.T) {
+	t.Parallel()
+	eng := &failStopNamedEngine{Fake: containertest.New(), failName: "test-rb-redis-7"}
+	parseRedis := func(cmd string) *engine.Manifest {
+		m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+command = ["redis-server", "`+cmd+`"]
+[[ready]]
+kind = "redis-ping"
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	oldManifest := parseRedis("--appendonly no")
+	newManifest := parseRedis("--appendonly yes")
+
+	freePort := func() int {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		return p
+	}
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-rb",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	mgr.Serve(service.Service{Engine: oldManifest, Version: "6", Port: freePort()})
+	mgr.Serve(service.Service{Engine: oldManifest, Version: "7", Port: freePort()})
+	if err := mgr.Up(context.Background(), "redis:6"); err != nil {
+		t.Fatalf("Up redis:6: %v", err)
+	}
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up redis:7: %v", err)
+	}
+
+	d := &Daemon{services: mgr, log: slog.New(slog.DiscardHandler)}
+	err := d.updateServices(context.Background(), plugin.Plugin{
+		Manifest: plugin.Manifest{Name: "redis", Version: "1.2.0"},
+		Engines:  []*engine.Manifest{newManifest},
+	})
+	if err == nil {
+		t.Fatal("updateServices succeeded when stopping redis:7 failed")
+	}
+	// redis:6 (which succeeded first) must be rolled back to oldManifest, and
+	// redis:7 must still hold oldManifest.
+	for _, name := range []string{"redis:6", "redis:7"} {
+		st, ok := mgr.Status(name)
+		if !ok {
+			t.Fatalf("missing status for %s", name)
+		}
+		if st.Engine != oldManifest {
+			t.Fatalf("%s Engine was not rolled back to oldManifest", name)
+		}
+	}
+}
+
+func TestWarmDirectServicesRegistersNewlyConfiguredService(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := paths.Paths{
+		ConfigDir: filepath.Join(dir, "config"),
+		StateDir:  filepath.Join(dir, "state"),
+		CacheDir:  filepath.Join(dir, "cache"),
+		Socket:    filepath.Join(dir, "barn.sock"),
+	}
+	if err := os.MkdirAll(p.ConfigDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.GlobalConfig(), []byte("service_proxy = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(dir, "src-redis")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(`{"name":"redis","version":"1.1.0","api_version":2,"engines":["redis.toml"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	freeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeLn.Addr().(*net.TCPAddr).Port
+	freeLn.Close()
+	if err := os.WriteFile(filepath.Join(pluginDir, "redis.toml"), []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = `+strconv.Itoa(port)+`
+host_network = true
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	host, err := plugin.Open(plugin.Options{Dir: p.Plugins(), GlobalConfig: p.GlobalConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { host.Close() })
+	if _, _, err := host.Add(pluginDir); err != nil {
+		t.Fatalf("host.Add: %v", err)
+	}
+	reg, err := registry.Open(p.Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := containertest.New()
+	d := &Daemon{
+		cfg:      Config{Paths: p, ServiceHosts: []string{"127.0.0.1"}},
+		log:      slog.New(slog.DiscardHandler),
+		plugins:  host,
+		registry: reg,
+	}
+	d.services = service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-warm-new",
+		Proxy:  d.serviceProxy,
+	})
+	t.Cleanup(func() { d.services.Close(context.Background()) })
+
+	// redis:6 has NOT been served yet; warmDirectServices must register and
+	// start it so newly configured versions are warmed before process launch.
+	_ = config.FileName
+	d.warmDirectServices(context.Background(), []recipe.Service{{Engine: "redis", Version: "6"}})
+	st, ok := d.services.Status("redis:6")
+	if !ok || st.State != service.Running {
+		t.Fatalf("redis:6 status after warmDirectServices = (%+v, %v), want Running", st, ok)
 	}
 }

@@ -195,10 +195,16 @@ func (f *catalogFetch) fetch(name string) {
 // installs it, replacing the installed version, if any.
 func (d *Daemon) installRelease(ctx context.Context, name string, r catalog.Release) (plugin.Plugin, error) {
 	return d.withRelease(ctx, name, r, func(dir string) (plugin.Plugin, error) {
-		p, replaced, err := d.plugins.AddFrom(dir, plugin.CatalogSource)
-		if err == nil && replaced != nil {
-			d.updateServices(ctx, p)
-		}
+		p, _, err := d.plugins.AddFromWithHook(
+			dir,
+			plugin.CatalogSource,
+			func(added plugin.Plugin, _ *plugin.Plugin) error {
+				return d.updateServices(ctx, added)
+			},
+			func(old plugin.Plugin) {
+				d.rollbackServices(ctx, old)
+			},
+		)
 		return p, err
 	})
 }

@@ -194,6 +194,7 @@ func (d *Daemon) startAlways(s *served) {
 				always = append(always, proc)
 			}
 		}
+		d.serveServices(cfg.Services)
 		d.holdAlwaysServices(s, cfg.Resolved)
 		d.warmDirectServices(s.ctx, cfg.Services)
 		for _, spec := range d.specs(s, cfg, always) {
@@ -421,25 +422,27 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 	return "", se
 }
 
-// warmDirectServices starts any declared Services that are effectively in
-// direct (service_proxy = false + host_network) mode before Processes launch,
-// using their own StartTimeout budget rather than consuming the Primary
-// Process's start_timeout. Bridge-fallback and proxied Services stay lazy.
+// warmDirectServices registers and starts any declared Services that are
+// effectively in direct (service_proxy = false + host_network) mode before
+// Processes launch, using their own StartTimeout budget (including engine
+// capability discovery) rather than consuming the Primary Process's
+// start_timeout. Bridge-fallback and proxied Services stay lazy.
 func (d *Daemon) warmDirectServices(ctx context.Context, svcs []service.Ref) {
 	if d.serviceProxy() || len(svcs) == 0 {
 		return
 	}
+	d.serveServices(svcs)
+	wctx, cancel := context.WithTimeout(ctx, service.DefaultStartTimeout)
+	defer cancel()
 	var direct []service.Ref
 	for _, svc := range svcs {
-		if d.services.IsDirect(ctx, svc.Name()) {
+		if d.services.IsDirect(wctx, svc.Name()) {
 			direct = append(direct, svc)
 		}
 	}
 	if len(direct) == 0 {
 		return
 	}
-	wctx, cancel := context.WithTimeout(ctx, service.DefaultStartTimeout)
-	defer cancel()
 	var wg sync.WaitGroup
 	for _, svc := range direct {
 		wg.Go(func() {
@@ -581,32 +584,43 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		return "", fmt.Errorf("%s: %w", domain, proxy.ErrUnknownDomain)
 	}
 	// Once started, the Supervisor keeps the Process going: a crash
-	// restarts it on a new port, or marks it failed.
-	proc, ok := d.supervisor.Process(s.group, process)
-	if !ok {
-		s.mu.Lock()
-		manual := st.manual[process]
-		s.mu.Unlock()
-		if manual {
-			return "", fmt.Errorf("Process %q of Project %q isn't running; it is manual, so start it with `barn up %s`",
-				process, s.project, process)
+	// restarts it on a new port, or marks it failed. Re-resolve if a Process
+	// reference stops mid-flight (e.g. during an .env or domain restart).
+	for attempt := range 3 {
+		proc, ok := d.supervisor.Process(s.group, process)
+		if !ok {
+			s.mu.Lock()
+			manual := st.manual[process]
+			s.mu.Unlock()
+			if manual {
+				return "", fmt.Errorf("Process %q of Project %q isn't running; it is manual, so start it with `barn up %s`",
+					process, s.project, process)
+			}
+			// `barn down <process>` stopped it: start it again, as after
+			// Idle.
+			s.mu.Lock()
+			if s.start == st {
+				s.start = nil
+			}
+			s.mu.Unlock()
+			return r.Upstream(ctx, domain, waitForPreparation)
 		}
-		// `barn down <process>` stopped it: start it again, as after
-		// Idle.
-		s.mu.Lock()
-		if s.start == st {
-			s.start = nil
+		if addr, ok := proc.ReadyAddr(); ok {
+			return addr, nil
 		}
-		s.mu.Unlock()
-		return r.Upstream(ctx, domain, waitForPreparation)
-	}
-	if addr, ok := proc.ReadyAddr(); ok {
-		return addr, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, StartTimeout)
-	defer cancel()
-	addr, err := proc.WaitAddr(ctx)
-	if err != nil {
+		wctx, cancel := context.WithTimeout(ctx, StartTimeout)
+		addr, err := proc.WaitAddr(wctx)
+		cancel()
+		if err == nil {
+			return addr, nil
+		}
+		if errors.Is(err, supervisor.ErrStopped) && ctx.Err() == nil && s.ctx.Err() == nil && attempt < 2 {
+			// Synchronize with any in-progress restartRunningOf / down holding
+			// s.lifecycle so we pick up the replacement Process cleanly.
+			s.lifecycle.Lock()
+			s.lifecycle.Unlock()
+			continue
+		}
 		if ctx.Err() != nil {
 			return "", err
 		}
@@ -614,7 +628,7 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		return "", &proxy.StartError{Process: process, Command: proc.Command(),
 			Output: d.lastOutput(s.group, process), Crashed: true, Err: err}
 	}
-	return addr, nil
+	return "", fmt.Errorf("Process %q was stopped", process)
 }
 
 // StaticDir is the static directory of the Process requests for domain go
