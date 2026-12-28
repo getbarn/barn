@@ -65,6 +65,9 @@ func (h *routeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 			redirectToPrimaryDomain(w, r, primary)
 			return nil
 		}
+		if pr, ok := h.router.(PageLoadRecorder); ok && !isFramed(r) {
+			pr.PageLoaded(domain)
+		}
 	}
 	defer h.router.Begin(domain)()
 	// Preparing has no time limit, so a browser page load is shown the

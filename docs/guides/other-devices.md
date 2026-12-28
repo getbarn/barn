@@ -175,7 +175,7 @@ Your PC already trusts Barn's CA (`barn install` added it). Each other device in
 http://barn.barn.example.com/ca
 ```
 
-The easiest way there: open the Dashboard on your PC. Its overview has a **Remote access** card with the Root Domain, the addresses Barn listens on, and a QR code for this page. Scan it with your phone's camera. Your phone must be on the network the address belongs to: for a Tailscale address, with the Tailscale app connected.
+The easiest way there: open the Dashboard on your PC and choose **Other devices**. That page has the Root Domain, the addresses Barn listens on, and a QR code for this page. Scan it with your phone's camera. Your phone must be on the network the address belongs to: for a Tailscale address, with the Tailscale app connected.
 
 The page has the steps for each platform. In short:
 
@@ -192,7 +192,7 @@ Now open `https://barn.barn.example.com` on your phone for the Dashboard, and `h
 Barn only changes the keys in the Env Patch. A key you added yourself, such as `VITE_WEBSITE_URL=https://website.localhost`, keeps its old value, and now breaks on your PC as well as your phone (§3). Barn lists these keys, by file and key name (never their values, since env files hold secrets):
 
 - `barn doctor` warns about each Worktree file with such keys.
-- The Dashboard shows a warning on the Project's page.
+- The Dashboard's first page names each Project with a warning. Choose its name to see which files and keys.
 - `barn info --json` has them as `staleEnvKeys`.
 
 The list covers keys outside the Env Patch whose values name a host under `localhost` or under your previous Root Domain, in each Worktree's `.env` and test env file. Change each value to the Worktree's URL, which `barn info` shows, then `barn restart` so the Processes read it.

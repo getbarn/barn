@@ -1,7 +1,8 @@
 // Package registry is the daemon's persistent record of Linked Projects,
 // their Worktrees and their Aliases, the ports of Services and Orphans.
 // Every change is written to disk before it is acknowledged, so
-// registrations survive daemon restarts.
+// registrations survive daemon restarts. (When a Worktree was last opened is
+// the exception: see RecordOpened.)
 package registry
 
 import (
@@ -45,6 +46,10 @@ type Registry struct {
 	mu    sync.RWMutex
 	state state
 	idx   registryIndex
+	// unsaved is set while state has something only RecordOpened knows of,
+	// and openedSaved is when each Worktree's Opened was last worth saving.
+	unsaved     bool
+	openedSaved map[projectWorktreeKey]time.Time
 }
 
 type projectWorktreeKey struct {
@@ -134,6 +139,7 @@ type state struct {
 	Aliases   []Alias    `json:"aliases,omitempty"`
 	Services  []Service  `json:"services,omitempty"`
 	Orphans   []Orphan   `json:"orphans,omitempty"`
+	Marks     []Mark     `json:"marks,omitempty"`
 	// DeclaredBuckets are, by Project path, the names of the Buckets each
 	// Project's config has declared ([buckets]) while Barn made its
 	// Buckets.
@@ -213,7 +219,7 @@ func (r *Registry) AddProject(p Project) error {
 }
 
 // RemoveProject forgets the Project whose main Worktree is at path, with its
-// Worktrees and Aliases, and persists the change. It reports whether there
+// Worktrees, Aliases and Marks, and persists the change. It reports whether there
 // was one.
 func (r *Registry) RemoveProject(path string) (bool, error) {
 	r.mu.Lock()
@@ -226,6 +232,7 @@ func (r *Registry) RemoveProject(path string) (bool, error) {
 	next.Projects = slices.Delete(slices.Clone(r.state.Projects), i, i+1)
 	next.Worktrees = slices.DeleteFunc(slices.Clone(r.state.Worktrees), func(w Worktree) bool { return w.Project == path })
 	next.Aliases = slices.DeleteFunc(slices.Clone(r.state.Aliases), func(a Alias) bool { return a.Project == path })
+	next.Marks = slices.DeleteFunc(slices.Clone(r.state.Marks), func(m Mark) bool { return m.Project == path })
 	next.DeclaredBuckets = maps.Clone(r.state.DeclaredBuckets)
 	delete(next.DeclaredBuckets, path)
 	if err := r.save(next); err != nil {
@@ -429,7 +436,7 @@ func (r *Registry) PlanWorktrees(project string, found []Found, reserved []strin
 }
 
 // ApplyWorktrees records changes planned by PlanWorktrees and persists them.
-// The Aliases of Worktrees that are gone are dropped with them.
+// The Aliases and Marks of Worktrees that are gone are dropped with them.
 func (r *Registry) ApplyWorktrees(c WorktreeChanges) error {
 	if c.Empty() {
 		return nil
@@ -450,6 +457,9 @@ func (r *Registry) ApplyWorktrees(c WorktreeChanges) error {
 	next.Worktrees = append(all, c.next...)
 	next.Aliases = slices.DeleteFunc(slices.Clone(r.state.Aliases), func(a Alias) bool {
 		return a.Project == c.project && !kept[a.Worktree]
+	})
+	next.Marks = slices.DeleteFunc(slices.Clone(r.state.Marks), func(m Mark) bool {
+		return m.Project == c.project && !kept[m.Worktree]
 	})
 	if err := r.save(next); err != nil {
 		return err
@@ -708,7 +718,7 @@ func (r *Registry) RemoveOrphans(orphans []Orphan) ([]Orphan, error) {
 	return removed, nil
 }
 
-// save writes s atomically: to a temp file in the same directory, then renamed
+// save writes s (the state, or what it is about to become) atomically: to a temp file in the same directory, then renamed
 // over the real one.
 func (r *Registry) save(s state) error {
 	data, err := json.MarshalIndent(s, "", "  ")
@@ -738,5 +748,6 @@ func (r *Registry) save(s state) error {
 	if err := os.Rename(tmp.Name(), r.path); err != nil {
 		return fmt.Errorf("saving registry: %w", err)
 	}
+	r.unsaved = false
 	return nil
 }

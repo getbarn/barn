@@ -375,7 +375,7 @@ The first request starts `web`, `queue` and `vite` together and waits for `web` 
 | The app                 | `https://shop.localhost`                                                 |
 | Vite dev server and HMR | `https://vite.shop.localhost` (laravel-vite-plugin finds it via `public/hot`) |
 | Caught mail (Mailpit)   | `https://mail.barn.localhost`                                          |
-| Barn Dashboard        | `https://barn.localhost`: Projects, Worktrees, Processes, Services, Orphans |
+| Barn Dashboard        | `https://barn.localhost`: your Worktrees, what failed, logs, changes, Services, Orphans |
 | Postgres                | `127.0.0.1:5432`, user `barn`, password `barn`, database `shop`|
 | Logs on disk            | `~/.local/state/barn/logs/shop/` (a Worktree's: `logs/<worktree>.shop/`) |
 

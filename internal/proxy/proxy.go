@@ -79,6 +79,15 @@ type StaticRouter interface {
 	StaticDir(domain string) string
 }
 
+// PageLoadRecorder is optionally implemented by a Router that wants to know
+// when a browser loads a page of a Domain. One it is redirected away from
+// (RedirectTarget) isn't reported; the load it is redirected to is.
+type PageLoadRecorder interface {
+	// PageLoaded reports a page load of domain as it begins, and doesn't
+	// hold it up.
+	PageLoaded(domain string)
+}
+
 // UpstreamInvalidator is optionally implemented by a Router whose cached
 // upstream readiness can be cleared when dialing addr fails (e.g. a dev
 // server that temporarily closed its port to reload).

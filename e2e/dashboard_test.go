@@ -371,15 +371,15 @@ func TestAProjectCannotTakeTheDashboardsDomain(t *testing.T) {
 	}
 }
 
-// assetRef matches the files a Dashboard page or module refers to: src and
-// href attributes, and JavaScript imports.
-var assetRef = regexp.MustCompile(`(?:src|href)="(/[^"]*)"|(?:from|import)\s*"(\.{0,2}/[^"]+)"`)
+// assetRef matches the files a Dashboard page, module or stylesheet refers to:
+// src and href attributes, JavaScript imports, and CSS url()s.
+var assetRef = regexp.MustCompile(`(?:src|href)="(/[^"]*)"|(?:from|import)\s*"(\.{0,2}/[^"]+)"|url\((/[^)]+)\)`)
 
 func TestEveryFileTheDashboardLoadsIsBuiltIn(t *testing.T) {
 	t.Parallel()
 	d, dash := dashboardDaemon(t, "dash-files")
 
-	contentTypes := map[string]string{".js": "text/javascript", ".css": "text/css", ".html": "text/html"}
+	contentTypes := map[string]string{".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".woff2": "font/woff2"}
 	seen := map[string]bool{}
 	// A page's own path, nested like /projects/shop, loads the same files
 	// as /, so the page refers to them by absolute paths. The CA page
@@ -400,17 +400,17 @@ func TestEveryFileTheDashboardLoadsIsBuiltIn(t *testing.T) {
 			t.Errorf("%s: Content-Type %q, want %s", file, res.Header.Get("Content-Type"), want)
 		}
 		for _, m := range assetRef.FindAllStringSubmatch(res.Body, -1) {
-			ref := m[1] + m[2]
+			ref := m[1] + m[2] + m[3]
 			if !strings.HasPrefix(ref, "/") { // relative to this module
 				ref = path.Join(path.Dir(file), ref)
 			}
 			queue = append(queue, path.Clean(ref))
 		}
 	}
-	for _, want := range []string{"/app.js", "/style.css", "/router.js", "/sidebar.js", "/icons.js", "/dom.js",
-		"/pages/index.js", "/pages/overview.js", "/pages/project.js", "/pages/logs.js", "/pages/services.js",
-		"/pages/orphans.js", "/pages/plugins.js", "/confirm.js", "/remove.js", "/time.js", "/pluginitems.js",
-		"/attention.js", "/projects.js", "/changes.js", "/diff.js", "/ca", "/ca/style.css"} {
+	for _, want := range []string{"/app.js", "/style.css", "/router.js", "/api.js", "/dom.js", "/icons.js", "/panel.js",
+		"/dialog.js", "/remove.js", "/diff.js", "/logfeed.js", "/pluginitems.js", "/worktrees.js", "/views/home.js",
+		"/views/worktree.js", "/views/project.js", "/views/logs.js", "/views/pages.js", "/fonts/overpass.woff2",
+		"/fonts/geist-mono.woff2", "/ca", "/ca/style.css"} {
 		if !seen[want] {
 			t.Errorf("the Dashboard never loads %s (loaded: %v)", want, slices.Sorted(maps.Keys(seen)))
 		}
@@ -424,7 +424,8 @@ func TestEveryDashboardPageHasItsOwnURL(t *testing.T) {
 	// Reloading or opening a bookmark asks the daemon for the page's own
 	// path; the Dashboard's page then shows the page it names.
 	for _, page := range []string{"/projects/shop", "/projects/my.site", "/projects/shop%20two", "/logs",
-		"/logs?dir=%2Fsrc%2Fshop&process=web", "/services", "/orphans", "/plugins", "/no-such-page"} {
+		"/logs?dir=%2Fsrc%2Fshop&process=web", "/services", "/orphans", "/plugins", "/devices",
+		"/projects/shop?worktree=checkout&tab=logs", "/no-such-page"} {
 		res := d.Navigate(dash + page)
 		if res.StatusCode != http.StatusOK {
 			t.Errorf("%s: status %d, want 200:\n%s", page, res.StatusCode, res.Body)

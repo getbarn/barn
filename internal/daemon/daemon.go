@@ -453,6 +453,9 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	d.startsMu.Unlock()
 	d.stop()
 	d.starts.Wait()
+	if ferr := d.registry.Flush(); err == nil {
+		err = ferr
+	}
 	d.preparer.Close()
 	d.supervisor.StopAll(ctx)
 	// Services last: Processes may be using them until they stop.
