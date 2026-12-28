@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/getbarn/barn/internal/container"
 )
 
 // Unserve stops serving the Service called name, as when its Engine's Plugin
@@ -10,8 +13,8 @@ import (
 // stops its container. It keeps the container's volume, and so the
 // Service's data: serving it again later finds the data where it was.
 //
-// If stopping the container fails, ownership is retained in pendingStops so
-// Manager.Close still stops the container cleanly at shutdown.
+// If stopping an active container fails, ownership is retained in pendingStops
+// so Manager.Close still stops the container cleanly at shutdown.
 func (m *Manager) Unserve(ctx context.Context, name string) error {
 	m.mu.Lock()
 	s, ok := m.services[name]
@@ -23,12 +26,13 @@ func (m *Manager) Unserve(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("no Service %s", name)
 	}
+	wasActive := s.isActive()
 	s.mu.Lock()
 	s.unserved = true
 	s.mu.Unlock()
 	s.closeListeners()
 	err := s.stop(ctx, Stopped)
-	if err == nil {
+	if err == nil || (!wasActive && errors.Is(err, container.ErrUnavailable)) {
 		m.mu.Lock()
 		delete(m.pendingStops, s)
 		m.mu.Unlock()

@@ -73,15 +73,7 @@ func (d *Daemon) addPlugin(ctx context.Context, req api.AddPluginRequest) (api.A
 			}
 		}
 	}
-	p, old, err := d.plugins.AddPreviewedWithHook(
-		src, source, req.Global, req.Digest,
-		func(added plugin.Plugin, _ *plugin.Plugin) error {
-			return d.updateServices(ctx, added)
-		},
-		func(prev plugin.Plugin) {
-			d.rollbackServices(ctx, prev)
-		},
-	)
+	p, old, err := d.plugins.AddPreviewedWithHook(src, source, req.Global, req.Digest, d.pluginAddHooks(ctx))
 	if errors.Is(err, plugin.ErrChanged) {
 		return api.AddPluginResponse{}, &api.Error{Code: api.CodeSourceChanged,
 			Message: fmt.Sprintf("%s changed since it was shown, so nothing was added; run `barn plugin add %s` again to see what it has now", source, source)}
@@ -92,6 +84,7 @@ func (d *Daemon) addPlugin(ctx context.Context, req api.AddPluginRequest) (api.A
 	d.log.Info("Plugin added", "plugin", p.Name, "version", p.Version, "source", p.Source, "sha256", p.SHA256, "global", p.Global)
 	res.Plugin = apiPlugin(p)
 	if old != nil {
+		d.reconcileUpdatedServices(ctx, p)
 		o := apiPlugin(*old)
 		res.Replaces = &o
 	}

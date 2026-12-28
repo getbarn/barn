@@ -153,6 +153,10 @@ type Daemon struct {
 
 	watcher *watcher.Watcher
 	syncMu  sync.Mutex // serialises Worktree syncs
+	// servicePluginMu serialises Service registration (Lookup + Serve) against
+	// atomic Plugin replacement commits so a Service registered mid-update
+	// cannot retain a stale Engine manifest after the commit completes.
+	servicePluginMu sync.RWMutex
 
 	preparer *prepare.Preparer // Preparing Worktrees, see prepare.go
 	plugins  *plugin.Host      // installed Plugins, see plugins.go

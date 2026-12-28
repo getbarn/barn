@@ -3,10 +3,13 @@ package service_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -1228,5 +1231,494 @@ kind = "redis-ping"
 	mgr.Close(context.Background())
 	if eng.IsRunning("test-unserve-retain-redis-7") {
 		t.Fatal("unserved container orphaned after Manager.Close")
+	}
+}
+
+func TestLateDockerStartCleanupOnDeadlineDownAndClose(t *testing.T) {
+	t.Parallel()
+	parseRedis := func() *engine.Manifest {
+		m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	for _, mode := range []string{"deadline", "down", "close"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			sock := filepath.Join(t.TempDir(), "docker.sock")
+			ln, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var mu sync.Mutex
+			var running bool
+			var stops int
+			var labels map[string]string
+			startEntered := make(chan struct{})
+			var enterOnce sync.Once
+			releaseStart := make(chan struct{})
+
+			srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				p := strings.TrimPrefix(r.URL.Path, "/"+container.APIVersion)
+				switch {
+				case r.Method == http.MethodGet && strings.HasPrefix(p, "/images/"):
+					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodGet && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/json"):
+					mu.Lock()
+					hasLabels := labels != nil
+					isRun := running
+					lbl := labels
+					mu.Unlock()
+					if !hasLabels {
+						http.Error(w, "not found", http.StatusNotFound)
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]any{
+						"Id":     "late-id-1",
+						"Config": map[string]any{"Image": "docker.io/library/redis:7", "Labels": lbl},
+						"State":  map[string]any{"Running": isRun},
+						"NetworkSettings": map[string]any{
+							"Ports": map[string]any{
+								"6379/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": "19999"}},
+							},
+						},
+					})
+				case r.Method == http.MethodPost && p == "/containers/create":
+					var body struct {
+						Labels map[string]string `json:"Labels"`
+					}
+					json.NewDecoder(r.Body).Decode(&body)
+					mu.Lock()
+					labels = body.Labels
+					mu.Unlock()
+					w.WriteHeader(http.StatusCreated)
+					json.NewEncoder(w).Encode(map[string]string{"Id": "late-id-1"})
+				case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+					enterOnce.Do(func() { close(startEntered) })
+					<-releaseStart
+					mu.Lock()
+					running = true
+					mu.Unlock()
+					w.WriteHeader(http.StatusNoContent)
+				case r.Method == http.MethodPost && strings.HasSuffix(p, "/stop"):
+					mu.Lock()
+					stops++
+					running = false
+					mu.Unlock()
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					http.NotFound(w, r)
+				}
+			})}
+			go srv.Serve(ln)
+			t.Cleanup(func() {
+				srv.Close()
+				ln.Close()
+			})
+
+			startTimeout := 5 * time.Second
+			if mode == "deadline" {
+				startTimeout = 150 * time.Millisecond
+			}
+			mgr := service.New(service.Options{
+				Engine:       container.NewDocker(sock),
+				Clock:        clock.Real(),
+				Hosts:        []string{"127.0.0.1"},
+				Prefix:       "test-late-" + mode,
+				StartTimeout: startTimeout,
+			})
+			mgr.Serve(service.Service{Engine: parseRedis(), Version: "7", Port: freeTestPort(t)})
+
+			upCtx, cancelUp := context.WithCancel(context.Background())
+			upErr := make(chan error, 1)
+			go func() {
+				upErr <- mgr.Up(upCtx, "redis:7")
+			}()
+			<-startEntered
+			cancelUp()
+			if err := <-upErr; err == nil {
+				t.Fatal("cancelled Up succeeded")
+			}
+
+			switch mode {
+			case "deadline":
+				// Let StartTimeout expire while /start is delayed, then release /start and Close.
+				time.Sleep(250 * time.Millisecond)
+				close(releaseStart)
+				time.Sleep(50 * time.Millisecond)
+				mgr.Close(context.Background())
+			case "down":
+				// Exercise Down with a short deadline BEFORE releasing delayed /start;
+				// Manager.Close must still stop the container once /start completes.
+				dctx, dcancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+				_ = mgr.Down(dctx, "redis:7")
+				dcancel()
+				close(releaseStart)
+				time.Sleep(50 * time.Millisecond)
+				mgr.Close(context.Background())
+			case "close":
+				closeDone := make(chan struct{})
+				go func() {
+					defer close(closeDone)
+					mgr.Close(context.Background())
+				}()
+				time.Sleep(80 * time.Millisecond)
+				close(releaseStart)
+				<-closeDone
+			}
+
+			mu.Lock()
+			stillRunning, stopCount := running, stops
+			mu.Unlock()
+			if stillRunning || stopCount == 0 {
+				t.Fatalf("mode=%s: accepted start escaped cleanup: running=%v stops=%d", mode, stillRunning, stopCount)
+			}
+		})
+	}
+}
+
+func TestDirectWatchdogDoesNotPromoteRejectedSpecContainer(t *testing.T) {
+	t.Parallel()
+	eng := containertest.New()
+	oldManifest, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+command = ["redis-server", "--old-flag"]
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newManifest, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+command = ["redis-server", "--new-flag"]
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTestPort(t)
+	// Pre-start a direct container with the OLD manifest (simulating daemon crash before upgrade).
+	oldSpec := container.Spec{
+		Name:         "test-stale-watch-redis-7",
+		Image:        "docker.io/library/redis:7",
+		Labels:       map[string]string{"dev.getbarn.service": "redis:7"},
+		Port:         6379,
+		NetworkMode:  "host",
+		Host:         "127.0.0.1",
+		HostPort:     port,
+		Volume:       "test-stale-watch-redis-7",
+		VolumeTarget: "/data",
+		Env:          oldManifest.ContainerEnvFor("7", "127.0.0.1", port, 0),
+		Cmd:          oldManifest.ContainerCmdFor("7", "127.0.0.1", port, 0),
+	}
+	if _, err := eng.Start(context.Background(), oldSpec); err != nil {
+		t.Fatalf("pre-start old container: %v", err)
+	}
+
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-stale-watch",
+		Proxy:  func() bool { return false },
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	mgr.Serve(service.Service{Engine: newManifest, Version: "7", Port: port})
+
+	// Wait past one directWatchInterval (2s): watchdog must NOT promote the
+	// outdated container to Running.
+	time.Sleep(2400 * time.Millisecond)
+	if st, ok := mgr.Status("redis:7"); !ok || st.State == service.Running {
+		t.Fatalf("watchdog promoted stale-spec container: status=%+v", st)
+	}
+	// Calling Up must now recreate the container with newManifest.
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up with new manifest: %v", err)
+	}
+	newSpec := oldSpec
+	newSpec.Cmd = newManifest.ContainerCmdFor("7", "127.0.0.1", port, 0)
+	if ok, err := eng.SpecMatches(context.Background(), newSpec); err != nil || !ok {
+		t.Fatalf("container after Up does not match new spec: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestExecRetryRejectsRotatedContainerWithMismatchedSpec(t *testing.T) {
+	t.Parallel()
+	// Start a real in-process Redis responder so readiness passes for the container.
+	redisLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer redisLn.Close()
+	redisPort := strconv.Itoa(redisLn.Addr().(*net.TCPAddr).Port)
+	go func() {
+		for {
+			c, err := redisLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				r := bufio.NewReader(conn)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if strings.Contains(line, "PING") {
+						io.WriteString(conn, "+PONG\r\n")
+					}
+				}
+			}(c)
+		}
+	}()
+
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	curID := ""
+	curImage := ""
+	var curLabels map[string]string
+	var curRunning bool
+	var execIDs []string
+	var createCount int
+
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		p := strings.TrimPrefix(r.URL.Path, "/"+container.APIVersion)
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/images/"):
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/json"):
+			if curID == "" {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"Id":     curID,
+				"Config": map[string]any{"Image": curImage, "Labels": curLabels},
+				"State":  map[string]any{"Running": curRunning},
+				"NetworkSettings": map[string]any{
+					"Ports": map[string]any{
+						"6379/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": redisPort}},
+					},
+				},
+			})
+		case r.Method == http.MethodPost && p == "/containers/create":
+			var body struct {
+				Image  string            `json:"Image"`
+				Labels map[string]string `json:"Labels"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			createCount++
+			curID = fmt.Sprintf("good-%d", createCount)
+			curImage = body.Image
+			curLabels = body.Labels
+			curRunning = false
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]string{"Id": curID})
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+			curRunning = true
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/stop"):
+			curRunning = false
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/containers/"):
+			curID = ""
+			curRunning = false
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/exec"):
+			target := strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/exec")
+			execIDs = append(execIDs, target)
+			json.NewEncoder(w).Encode(map[string]string{"Id": "ex-1"})
+		case r.Method == http.MethodPost && p == "/exec/ex-1/start":
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && p == "/exec/ex-1/json":
+			json.NewEncoder(w).Encode(map[string]any{"Running": false, "ExitCode": 0})
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() {
+		srv.Close()
+		ln.Close()
+	})
+
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := service.New(service.Options{
+		Engine: container.NewDocker(sock),
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-exec-rot",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: freeTestPort(t)})
+	if err := mgr.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+
+	// Externally replace the container with a different ID, image, and spec
+	// fingerprint while keeping dev.getbarn.service.
+	mu.Lock()
+	curID = "rogue-rotated-id"
+	curImage = "docker.io/library/busybox:latest"
+	curLabels = map[string]string{
+		"dev.getbarn.service": "redis:7",
+		"dev.getbarn.image":   "docker.io/library/busybox:latest",
+		"dev.getbarn.spec":    "wrong-fingerprint",
+	}
+	curRunning = true
+	mu.Unlock()
+
+	if _, err := mgr.Exec(context.Background(), "redis:7", []string{"redis-cli", "PING"}); err != nil {
+		t.Fatalf("Exec after recreation: %v", err)
+	}
+	mu.Lock()
+	gotExecs := slices.Clone(execIDs)
+	mu.Unlock()
+	if slices.Contains(gotExecs, "rogue-rotated-id") {
+		t.Fatalf("Manager.Exec executed on mismatched rotated container: execIDs=%v", gotExecs)
+	}
+	if !slices.Contains(gotExecs, "good-2") {
+		t.Fatalf("Manager.Exec did not recreate container before running command: execIDs=%v", gotExecs)
+	}
+}
+
+func TestUpHonorsDeadlineWhilePrepareHoldsLifecycle(t *testing.T) {
+	t.Parallel()
+	eng := &delayedPrepareEngine{
+		Fake:        containertest.New(),
+		blockFirst:  true,
+		prepareHit:  make(chan struct{}),
+		releasePrep: make(chan struct{}),
+	}
+	m, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-up-deadline",
+	})
+	t.Cleanup(func() {
+		select {
+		case <-eng.releasePrep:
+		default:
+			close(eng.releasePrep)
+		}
+		mgr.Close(context.Background())
+	})
+	mgr.Serve(service.Service{Engine: m, Version: "7", Port: freeTestPort(t)})
+	<-eng.prepareHit
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	err = mgr.Up(ctx, "redis:7")
+	elapsed := time.Since(start)
+	close(eng.releasePrep)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Up error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed > 300*time.Millisecond {
+		t.Fatalf("Up blocked %s waiting on prepare's lifecycle lock (deadline 80ms)", elapsed)
+	}
+}
+
+func TestUpdateInactiveHostNetworkServiceSucceedsWhenEngineUnavailable(t *testing.T) {
+	t.Parallel()
+	eng := containertest.New()
+	oldManifest, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newManifest, err := engine.Parse("redis.toml", []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+host_network = true
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := service.New(service.Options{
+		Engine: eng,
+		Clock:  clock.Real(),
+		Hosts:  []string{"127.0.0.1"},
+		Prefix: "test-upd-inactive",
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	mgr.Serve(service.Service{Engine: oldManifest, Version: "7", Port: freeTestPort(t)})
+
+	eng.SetUnavailable(errors.New("podman stopped"))
+	if err := mgr.Update(context.Background(), service.Service{Engine: newManifest, Version: "7"}); err != nil {
+		t.Fatalf("Update on inactive Service failed while engine unavailable: %v", err)
+	}
+	st, ok := mgr.Status("redis:7")
+	if !ok || !st.Engine.HostNetwork {
+		t.Fatalf("inactive Service was not updated to host_network manifest: %+v", st)
 	}
 }

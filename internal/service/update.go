@@ -21,13 +21,34 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 	if !ok {
 		return fmt.Errorf("no Service %s", svc.Name())
 	}
-	s.lifecycle.Lock()
-	defer s.lifecycle.Unlock()
+	if err := s.lockLifecycleCtx(ctx); err != nil {
+		return err
+	}
+	defer s.unlockLifecycle()
 	s.mu.Lock()
 	svc.Port = s.Service.Port // it listens there already
 	prev := s.spec
-	active := s.state == Running || s.containerActive || s.startOp != nil
+	active := s.state == Running || s.containerActive || s.startOp != nil || s.ambiguousStart
 	s.mu.Unlock()
+
+	if !active {
+		// No active container needs comparison or stopping; accept the updated
+		// manifest even if the container engine is currently unreachable (the
+		// next start will query host-network capability fresh).
+		spec := m.spec(svc)
+		imageChanged := spec.Image != prev.Image
+		s.mu.Lock()
+		s.Service, s.spec = svc, spec
+		s.mu.Unlock()
+		if imageChanged {
+			m.mu.Lock()
+			if !m.closed {
+				m.wg.Go(func() { s.pull(spec.Image) })
+			}
+			m.mu.Unlock()
+		}
+		return nil
+	}
 
 	useHostNet, err := m.hostNetwork(ctx, svc)
 	if err != nil {
@@ -58,13 +79,11 @@ func (m *Manager) Update(ctx context.Context, svc Service) error {
 		}
 		m.mu.Unlock()
 	}
-	if active {
-		m.log.Info("stopping Service to apply updated container spec", "service", s.Name(), "image", spec.Image)
-		if err := s.stopLocked(ctx, Stopped); err != nil {
-			// Leave the previous Service/spec intact so a subsequent update
-			// retry still sees the spec change and stops the container cleanly.
-			return err
-		}
+	m.log.Info("stopping Service to apply updated container spec", "service", s.Name(), "image", spec.Image)
+	if err := s.stopLocked(ctx, Stopped); err != nil {
+		// Leave the previous Service/spec intact so a subsequent update
+		// retry still sees the spec change and stops the container cleanly.
+		return err
 	}
 	s.mu.Lock()
 	s.Service, s.spec = svc, spec

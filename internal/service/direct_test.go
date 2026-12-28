@@ -116,13 +116,13 @@ command = ["true"]
 	if !ok {
 		t.Fatal("missing managed service")
 	}
-	s.lifecycle.Lock()
+	s.lockLifecycle()
 	beforeRes := len(s.reservedPorts)
 	var beforePort int
 	if beforeRes > 0 {
 		beforePort = s.reservedPorts[0].port
 	}
-	s.lifecycle.Unlock()
+	s.unlockLifecycle()
 	if beforeRes != 1 || beforePort == 0 {
 		t.Fatalf("expected 1 held port reservation after cancelled waitReady, got %d (port %d)", beforeRes, beforePort)
 	}
@@ -131,13 +131,13 @@ command = ["true"]
 	// s.containerActive == true: it must NOT overwrite s.reservedPorts.
 	s.prepare()
 
-	s.lifecycle.Lock()
+	s.lockLifecycle()
 	afterRes := len(s.reservedPorts)
 	var afterPort int
 	if afterRes > 0 {
 		afterPort = s.reservedPorts[0].port
 	}
-	s.lifecycle.Unlock()
+	s.unlockLifecycle()
 	if afterRes != 1 || afterPort != beforePort {
 		t.Fatalf("delayed prepare clobbered reservations: got %d (port %d), want 1 (port %d)", afterRes, afterPort, beforePort)
 	}

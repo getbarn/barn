@@ -38,16 +38,20 @@ func (d *Daemon) serveRecordedServices() {
 // serveServices records and serves the Services in services.
 func (d *Daemon) serveServices(services []recipe.Service) {
 	for _, s := range services {
+		d.servicePluginMu.RLock()
 		e, ok := d.plugins.Engines().Lookup(s.Engine)
 		if !ok {
+			d.servicePluginMu.RUnlock()
 			continue // config rejects unknown engines
 		}
 		rs, err := d.registry.AddService(s, e.Ports(s.Version))
 		if err != nil {
+			d.servicePluginMu.RUnlock()
 			d.log.Error("recording Service", "service", s.Name(), "err", err)
 			continue
 		}
 		d.services.Serve(service.Service{Engine: e, Version: rs.Version, Port: rs.Port})
+		d.servicePluginMu.RUnlock()
 	}
 }
 

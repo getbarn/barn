@@ -2,11 +2,13 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/getbarn/barn/internal/api"
+	"github.com/getbarn/barn/internal/container"
 	"github.com/getbarn/barn/internal/engine"
 	"github.com/getbarn/barn/internal/plugin"
 )
@@ -48,7 +50,11 @@ func (d *Daemon) stopEnginesForRemoval(ctx context.Context, p plugin.Plugin) err
 			continue
 		}
 		if _, served := d.services.Status(rs.Name()); served {
+			active := d.services.IsActive(rs.Name())
 			if err := d.services.Down(ctx, rs.Name()); err != nil {
+				if !active && errors.Is(err, container.ErrUnavailable) {
+					continue
+				}
 				return fmt.Errorf("stopping Service %s before removing Plugin %s: %w", rs.Name(), p.Name, err)
 			}
 		}
@@ -69,10 +75,15 @@ func (d *Daemon) unserveEngines(ctx context.Context, p plugin.Plugin) ([]api.Kep
 			continue
 		}
 		if _, served := d.services.Status(rs.Name()); served {
+			wasActive := d.services.IsActive(rs.Name())
 			if err := d.services.Unserve(ctx, rs.Name()); err != nil {
-				d.log.Error("stopping the Service of a removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
-				if firstErr == nil {
-					firstErr = fmt.Errorf("stopping Service %s of removed Plugin %s: %w", rs.Name(), p.Name, err)
+				if !wasActive && errors.Is(err, container.ErrUnavailable) {
+					d.log.Warn("container engine unavailable while unserving inactive Service of removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
+				} else {
+					d.log.Error("stopping the Service of a removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
+					if firstErr == nil {
+						firstErr = fmt.Errorf("stopping Service %s of removed Plugin %s: %w", rs.Name(), p.Name, err)
+					}
 				}
 			}
 		}

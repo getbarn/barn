@@ -127,11 +127,12 @@ type Status struct {
 
 // Manager runs Services. It is safe for concurrent use.
 type Manager struct {
-	opts   Options
-	log    *slog.Logger
-	ctx    context.Context // cancelled by Close
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	opts    Options
+	log     *slog.Logger
+	ctx     context.Context // cancelled by Close
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	startWG sync.WaitGroup // tracks manager-owned startOp goroutines drained by Close
 
 	mu           sync.RWMutex
 	services     map[string]*managed   // by Name
@@ -191,8 +192,9 @@ type managed struct {
 	// the Service (as one long connection), and decides when it is Idle.
 	activity *activity.Tracker
 
-	// lifecycle serialises starting and stopping the container.
-	lifecycle     sync.Mutex
+	// lifecycle serialises starting and stopping the container and supports
+	// context-cancellable waits (capacity-1 semaphore).
+	lifecycle     chan struct{}
 	reservedPorts []*portReservation
 	watchCancel   context.CancelFunc
 	watchGen      uint64
@@ -200,6 +202,8 @@ type managed struct {
 	mu              sync.Mutex
 	state           string
 	containerActive bool              // true while container is running or initializing (even if waitReady timed out/cancelled)
+	ambiguousStart  bool              // true after an accepted Start was interrupted/timed out so cleanup never skips stopping
+	specStale       bool              // true when an adopted container failed SpecMatches and awaits recreation
 	startOp         *startOp          // non-nil while an Engine.Start call is in flight or awaiting collection
 	containerID     string            // verified container ID when reported by container.VerifiedEngine
 	addr            string            // the container's published address while Running
@@ -212,6 +216,30 @@ type managed struct {
 	// its container again.
 	unserved bool
 }
+
+func (s *managed) lockLifecycle() {
+	s.lifecycle <- struct{}{}
+}
+
+func (s *managed) lockLifecycleCtx(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	select {
+	case s.lifecycle <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *managed) unlockLifecycle() {
+	<-s.lifecycle
+}
+
+// prepareInspectTimeout bounds background container adoption inspection so a
+// stalled container engine cannot hold s.lifecycle indefinitely.
+const prepareInspectTimeout = 5 * time.Second
 
 // forwardVerifyTTL is how long a running Service's cached published port
 // addresses are reused without re-inspecting the container via the engine API.
@@ -237,7 +265,16 @@ func (m *Manager) Serve(svc Service) {
 		return
 	}
 	spec := m.spec(svc)
-	s := &managed{Service: svc, m: m, spec: spec, name: svc.Name(), container: spec.Name, state: Stopped, conns: map[net.Conn]bool{}}
+	s := &managed{
+		Service:   svc,
+		m:         m,
+		spec:      spec,
+		name:      svc.Name(),
+		container: spec.Name,
+		lifecycle: make(chan struct{}, 1),
+		state:     Stopped,
+		conns:     map[net.Conn]bool{},
+	}
 	s.activity = activity.New(m.opts.Clock, m.idleTimeout(), s.goIdle)
 	m.services[svc.Name()] = s
 	s.startListeners(false, true)
@@ -689,8 +726,10 @@ func (m *Manager) Forward(ctx context.Context, name string, port int) (string, e
 	} else if ok {
 		return published, nil
 	}
-	s.lifecycle.Lock()
-	defer s.lifecycle.Unlock()
+	if err := s.lockLifecycleCtx(ctx); err != nil {
+		return "", err
+	}
+	defer s.unlockLifecycle()
 	for attempt := 0; ; attempt++ {
 		if published, ok, err := s.fastPort(port); err != nil {
 			return "", err
@@ -769,6 +808,16 @@ func (m *Manager) List() []Status {
 	return out
 }
 
+// IsActive reports whether the served Service called name currently has a
+// running, initializing, or ambiguously starting container tracked by Barn.
+func (m *Manager) IsActive(name string) bool {
+	s, ok := m.lookup(name)
+	if !ok {
+		return false
+	}
+	return s.isActive()
+}
+
 // Close stops listening, closes every connection and stops every Service
 // that is running, initializing, or pending stop after an earlier failed Unserve.
 func (m *Manager) Close(ctx context.Context) {
@@ -796,12 +845,13 @@ func (m *Manager) Close(ctx context.Context) {
 		}
 	}
 	wg.Wait()
+	m.startWG.Wait()
 }
 
 func (s *managed) isActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.state == Running || s.containerActive || s.startOp != nil
+	return s.state == Running || s.containerActive || s.ambiguousStart || s.startOp != nil
 }
 
 func (s *managed) currentContainerID() string {
@@ -858,19 +908,23 @@ func (s *managed) prepare() {
 	ctx := s.m.ctx
 	var pullImage string
 
-	s.lifecycle.Lock()
+	if err := s.lockLifecycleCtx(ctx); err != nil {
+		return
+	}
 	s.mu.Lock()
-	if s.unserved || s.state != Stopped || s.containerActive || s.startOp != nil {
+	if s.unserved || s.state != Stopped || s.containerActive || s.ambiguousStart || s.startOp != nil {
 		s.mu.Unlock()
-		s.lifecycle.Unlock()
+		s.unlockLifecycle()
 		return
 	}
 	svc, spec := s.Service, s.spec
 	s.mu.Unlock()
 
-	id, addr, running, err := s.inspectContainer(ctx, s.container, spec.Port)
+	inspectCtx, inspectCancel := context.WithTimeout(ctx, prepareInspectTimeout)
+	id, addr, running, err := s.inspectContainer(inspectCtx, s.container, spec.Port)
 	if err != nil {
-		s.lifecycle.Unlock()
+		inspectCancel()
+		s.unlockLifecycle()
 		s.m.log.Warn("checking Service", "service", s.Name(), "err", err)
 		return
 	}
@@ -890,7 +944,7 @@ func (s *managed) prepare() {
 			if host, port, ok := parseHostPort(addr); ok && host == s.m.serviceHost() && (adoptedDirect || (port >= minBackendPort && port <= maxBackendPort)) {
 				var webPort int
 				if svc.Engine.WebPort != 0 {
-					if _, waddr, wrunning, werr := s.inspectContainer(ctx, s.container, svc.Engine.WebPort); werr == nil && wrunning && waddr != "" {
+					if _, waddr, wrunning, werr := s.inspectContainer(inspectCtx, s.container, svc.Engine.WebPort); werr == nil && wrunning && waddr != "" {
 						ports[svc.Engine.WebPort] = waddr
 						verified[svc.Engine.WebPort] = now
 						if _, wp, ok := parseHostPort(waddr); ok {
@@ -917,16 +971,18 @@ func (s *managed) prepare() {
 		specMatches := addr != ""
 		if specMatches {
 			if sc, ok := s.m.opts.Engine.(container.SpecChecker); ok {
-				matches, merr := sc.SpecMatches(ctx, adoptedSpec)
+				matches, merr := sc.SpecMatches(inspectCtx, adoptedSpec)
 				if merr != nil {
+					inspectCancel()
 					releaseReservations(reservations)
-					s.lifecycle.Unlock()
+					s.unlockLifecycle()
 					s.m.log.Warn("checking Service container spec", "service", s.Name(), "err", merr)
 					return
 				}
 				specMatches = matches
 			}
 		}
+		inspectCancel()
 
 		// Never mark a still-initializing container Running without verifying
 		// readiness first: if it isn't ready yet (or has an outdated spec), keep
@@ -940,9 +996,10 @@ func (s *managed) prepare() {
 		}
 
 		s.mu.Lock()
-		canAdopt := !s.unserved && s.state == Stopped && !s.containerActive && s.startOp == nil
+		canAdopt := !s.unserved && s.state == Stopped && !s.containerActive && !s.ambiguousStart && s.startOp == nil
 		if canAdopt {
 			s.containerActive = true
+			s.specStale = !specMatches
 			if id != "" {
 				s.containerID = id
 			}
@@ -966,18 +1023,19 @@ func (s *managed) prepare() {
 				s.startCompanionListeners()
 				s.startDirectWatchLocked()
 			}
-			s.lifecycle.Unlock()
+			s.unlockLifecycle()
 			if ready {
 				s.activity.Touch()
 			}
 			return
 		}
 		releaseReservations(reservations)
-		s.lifecycle.Unlock()
+		s.unlockLifecycle()
 		return
 	}
+	inspectCancel()
 	pullImage = spec.Image
-	s.lifecycle.Unlock()
+	s.unlockLifecycle()
 	s.pull(pullImage)
 }
 
@@ -1130,22 +1188,24 @@ func (s *managed) forget(addr string) {
 // ready and returns its address. With verify, a Service already marked
 // Running is confirmed with the container engine first.
 func (s *managed) ensure(ctx context.Context, verify bool) (string, error) {
-	s.lifecycle.Lock()
-	defer s.lifecycle.Unlock()
+	if err := s.lockLifecycleCtx(ctx); err != nil {
+		return "", fmt.Errorf("Service %s could not be started: %w", s.Name(), err)
+	}
+	defer s.unlockLifecycle()
 	return s.ensureLocked(ctx, verify)
 }
 
-// launchStartLocked begins an Engine.Start call under the Manager's context
-// (bounded by StartTimeout), tracked on m.wg so Manager.Close drains it and
-// caller cancellation never cancels or orphans an accepted start. Caller holds
-// s.lifecycle.
+// launchStartLocked begins an Engine.Start call under an independent bounded
+// context (StartTimeout), tracked on m.startWG so caller cancellation never
+// cancels or orphans an accepted start and Down/Close can wait for or cancel
+// and drain it cleanly. Caller holds s.lifecycle.
 func (s *managed) launchStartLocked(spec container.Spec, reservations []*portReservation, direct bool) (*startOp, error) {
 	s.m.mu.RLock()
 	if s.m.closed {
 		s.m.mu.RUnlock()
 		return nil, context.Canceled
 	}
-	startCtx, startCancel := context.WithTimeout(s.m.ctx, s.m.opts.StartTimeout)
+	startCtx, startCancel := context.WithTimeout(context.Background(), s.m.opts.StartTimeout)
 	op := &startOp{
 		done:         make(chan struct{}),
 		spec:         spec,
@@ -1157,14 +1217,15 @@ func (s *managed) launchStartLocked(spec container.Spec, reservations []*portRes
 	s.mu.Lock()
 	s.startOp = op
 	s.containerActive = true
+	s.specStale = false
 	s.direct = direct
 	s.spec = spec
 	s.mu.Unlock()
-	s.m.wg.Add(1)
+	s.m.startWG.Add(1)
 	s.m.mu.RUnlock()
 
 	go func() {
-		defer s.m.wg.Done()
+		defer s.m.startWG.Done()
 		id, addr, err := s.startContainer(startCtx, spec)
 		startCancel()
 		op.id, op.addr, op.err = id, addr, err
@@ -1180,8 +1241,8 @@ func (s *managed) launchStartLocked(spec container.Spec, reservations []*portRes
 // reconcileDetachedStart finishes tracking an Engine.Start that completed
 // after its original caller stopped waiting.
 func (s *managed) reconcileDetachedStart(op *startOp) {
-	s.lifecycle.Lock()
-	defer s.lifecycle.Unlock()
+	s.lockLifecycle()
+	defer s.unlockLifecycle()
 	s.mu.Lock()
 	if s.startOp != op {
 		s.mu.Unlock()
@@ -1197,6 +1258,7 @@ func (s *managed) reconcileDetachedStart(op *startOp) {
 	if op.err == nil {
 		s.mu.Lock()
 		s.containerActive = true
+		s.ambiguousStart = false
 		if op.id != "" {
 			s.containerID = op.id
 		}
@@ -1219,6 +1281,9 @@ func (s *managed) reconcileDetachedStart(op *startOp) {
 		}
 		s.mu.Lock()
 		s.containerActive = true
+		if ambiguous {
+			s.ambiguousStart = true
+		}
 		if rerr == nil && stillRunning && recID != "" {
 			s.containerID = recID
 		}
@@ -1232,6 +1297,7 @@ func (s *managed) reconcileDetachedStart(op *startOp) {
 	}
 	s.mu.Lock()
 	s.containerActive = false
+	s.ambiguousStart = false
 	s.containerID = ""
 	s.direct = false
 	s.mu.Unlock()
@@ -1247,6 +1313,7 @@ func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error)
 	running, addr, unserved := s.state == Running, s.addr, s.unserved
 	verifiedAt := s.portVerified[s.spec.Port]
 	specName, specPort := s.spec.Name, s.spec.Port
+	prevID := s.containerID
 	wasActive, wasDirect := s.containerActive, s.direct
 	inFlight := s.startOp
 	svc := s.Service
@@ -1262,35 +1329,60 @@ func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error)
 		// Check with the engine rather than trusting an expired address: the
 		// container may have been stopped or restarted behind Barn's back, and
 		// its old port taken by something else. Refuse expired mappings if
-		// reinspection fails or returns an empty published address.
+		// reinspection fails or returns an empty published address. When
+		// verifying or when the container ID rotated, require full SpecMatches
+		// and readiness before adopting the replacement.
 		id, now, ok, err := s.inspectContainer(ctx, specName, specPort)
 		switch {
 		case err != nil:
 			return "", fmt.Errorf("verifying Service %s: %w", s.Name(), err)
 		case ok && now != "":
-			ts := time.Now()
-			s.mu.Lock()
-			if id != "" {
-				s.containerID = id
-			}
-			if s.addr != now {
-				// Primary mapping changed (e.g. externally restarted bridge
-				// container): drop stale secondary port mappings too.
-				s.ports = map[int]string{specPort: now}
-				s.portVerified = map[int]time.Time{specPort: ts}
-			} else {
-				if s.ports == nil {
-					s.ports = map[int]string{}
+			idChanged := prevID != "" && id != "" && id != prevID
+			accept := true
+			if verify || idChanged {
+				if sc, hasSC := s.m.opts.Engine.(container.SpecChecker); hasSC {
+					matches, merr := sc.SpecMatches(ctx, prevSpec)
+					if merr != nil {
+						return "", fmt.Errorf("verifying Service %s spec: %w", s.Name(), merr)
+					}
+					if !matches {
+						accept = false
+					}
 				}
-				if s.portVerified == nil {
-					s.portVerified = map[int]time.Time{}
-				}
-				s.ports[specPort] = now
-				s.portVerified[specPort] = ts
 			}
-			s.addr = now
-			s.mu.Unlock()
-			return now, nil
+			if accept && idChanged {
+				ports := map[int]string{specPort: now}
+				probeCtx, pcancel := context.WithTimeout(ctx, 2*time.Second)
+				if rerr := s.checkReadyOnce(probeCtx, svc, prevSpec, now, ports); rerr != nil {
+					accept = false
+				}
+				pcancel()
+			}
+			if accept {
+				ts := time.Now()
+				s.mu.Lock()
+				if id != "" {
+					s.containerID = id
+				}
+				if s.addr != now {
+					// Primary mapping changed (e.g. externally restarted bridge
+					// container): drop stale secondary port mappings too.
+					s.ports = map[int]string{specPort: now}
+					s.portVerified = map[int]time.Time{specPort: ts}
+				} else {
+					if s.ports == nil {
+						s.ports = map[int]string{}
+					}
+					if s.portVerified == nil {
+						s.portVerified = map[int]time.Time{}
+					}
+					s.ports[specPort] = now
+					s.portVerified[specPort] = ts
+				}
+				s.addr = now
+				s.mu.Unlock()
+				return now, nil
+			}
 		}
 	}
 	// Never stop the watchdog or mutate active/direct ownership if the caller's
@@ -1512,6 +1604,11 @@ func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error)
 		s.mu.Lock()
 		s.state, s.addr, s.ports, s.portVerified, s.err = Stopped, "", nil, nil, err.Error()
 		s.containerActive = containerRunningAfterFail
+		if ambiguousStart {
+			s.ambiguousStart = true
+		} else if !containerRunningAfterFail {
+			s.ambiguousStart = false
+		}
 		s.direct = activeDirect && containerRunningAfterFail
 		if !containerRunningAfterFail {
 			s.containerID = ""
@@ -1548,7 +1645,7 @@ func (s *managed) finishReadyLocked(spec container.Spec, containerID, addr strin
 	if containerID != "" {
 		s.containerID = containerID
 	}
-	s.state, s.containerActive, s.addr, s.ports, s.portVerified, s.direct, s.err = Running, true, addr, ports, verified, direct, ""
+	s.state, s.containerActive, s.ambiguousStart, s.specStale, s.addr, s.ports, s.portVerified, s.direct, s.err = Running, true, false, false, addr, ports, verified, direct, ""
 	s.activity.SetTimeout(s.m.idleTimeout())
 	s.activity.Touch()
 	s.mu.Unlock()
@@ -1950,28 +2047,39 @@ func (s *managed) startDirectWatchLocked() {
 				continue
 			}
 			if running {
-				// If a direct container finished initializing after an earlier
-				// Up timeout or adoption, promote it to Running so status and
-				// idle-stop track it normally.
+				// If a direct container with a matching spec finished
+				// initializing after an earlier Up timeout or adoption,
+				// promote it to Running so status and idle-stop track it
+				// normally. Never promote a container whose spec was rejected.
 				s.mu.Lock()
-				needsPromote := s.state != Running && s.containerActive && s.direct && s.startOp == nil && !s.unserved
+				needsPromote := s.state != Running && s.containerActive && !s.specStale && s.direct && s.startOp == nil && !s.unserved
 				s.mu.Unlock()
 				if needsPromote && pub != "" {
-					s.lifecycle.Lock()
+					if s.lockLifecycleCtx(wctx) != nil {
+						return
+					}
 					if wctx.Err() == nil && s.watchGen == gen {
 						s.mu.Lock()
-						stillNeeds := s.state != Running && s.containerActive && s.direct && s.startOp == nil && !s.unserved
+						stillNeeds := s.state != Running && s.containerActive && !s.specStale && s.direct && s.startOp == nil && !s.unserved
 						svc, spec = s.Service, s.spec
 						s.mu.Unlock()
 						if stillNeeds {
-							ports := map[int]string{spec.Port: pub}
-							if spec.NetworkMode == "host" && svc.Engine.WebPort != 0 && spec.HostWebPort != 0 {
-								ports[svc.Engine.WebPort] = net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostWebPort))
-							}
 							probeCtx, pcancel := context.WithTimeout(wctx, 2*time.Second)
-							rerr := s.checkReadyOnce(probeCtx, svc, spec, pub, ports)
+							specOK := true
+							if sc, ok := s.m.opts.Engine.(container.SpecChecker); ok {
+								matches, merr := sc.SpecMatches(probeCtx, spec)
+								specOK = merr == nil && matches
+							}
+							var rerr error
+							ports := map[int]string{spec.Port: pub}
+							if specOK {
+								if spec.NetworkMode == "host" && svc.Engine.WebPort != 0 && spec.HostWebPort != 0 {
+									ports[svc.Engine.WebPort] = net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostWebPort))
+								}
+								rerr = s.checkReadyOnce(probeCtx, svc, spec, pub, ports)
+							}
 							pcancel()
-							if rerr == nil {
+							if specOK && rerr == nil {
 								now := time.Now()
 								verified := make(map[int]time.Time, len(ports))
 								for p := range ports {
@@ -1989,13 +2097,15 @@ func (s *managed) startDirectWatchLocked() {
 							}
 						}
 					}
-					s.lifecycle.Unlock()
+					s.unlockLifecycle()
 				}
 				continue
 			}
-			s.lifecycle.Lock()
+			if s.lockLifecycleCtx(wctx) != nil {
+				return
+			}
 			if wctx.Err() != nil || s.watchGen != gen {
-				s.lifecycle.Unlock()
+				s.unlockLifecycle()
 				return
 			}
 			// Re-verify container liveness under s.lifecycle so a delayed
@@ -2003,22 +2113,22 @@ func (s *managed) startDirectWatchLocked() {
 			_, spec = s.current()
 			_, _, runningNow, rerr := s.inspectContainer(wctx, spec.Name, spec.Port)
 			if rerr != nil || runningNow {
-				s.lifecycle.Unlock()
+				s.unlockLifecycle()
 				continue
 			}
 			s.mu.Lock()
 			stillDirect := (s.state == Running || s.containerActive) && s.direct && s.startOp == nil && !s.unserved
 			if stillDirect {
-				s.state, s.containerActive, s.containerID, s.addr, s.ports, s.portVerified, s.direct = Stopped, false, "", "", nil, nil, false
+				s.state, s.containerActive, s.specStale, s.containerID, s.addr, s.ports, s.portVerified, s.direct = Stopped, false, false, "", "", nil, nil, false
 			}
 			s.mu.Unlock()
 			if !stillDirect {
-				s.lifecycle.Unlock()
+				s.unlockLifecycle()
 				return
 			}
 			s.releaseReservedPortsLocked()
 			bound := s.startListeners(false, false)
-			s.lifecycle.Unlock()
+			s.unlockLifecycle()
 			s.m.log.Info("direct Service container exited; restored wake-up listener", "service", s.Name(), "bound", bound)
 			if bound {
 				return
@@ -2031,20 +2141,22 @@ func (s *managed) startDirectWatchLocked() {
 					return
 				case <-ticker.C:
 				}
-				s.lifecycle.Lock()
+				if s.lockLifecycleCtx(wctx) != nil {
+					return
+				}
 				if wctx.Err() != nil || s.watchGen != gen {
-					s.lifecycle.Unlock()
+					s.unlockLifecycle()
 					return
 				}
 				s.mu.Lock()
 				if s.unserved || s.state != Stopped || s.containerActive {
 					s.mu.Unlock()
-					s.lifecycle.Unlock()
+					s.unlockLifecycle()
 					return
 				}
 				s.mu.Unlock()
 				bound = s.startListeners(false, false)
-				s.lifecycle.Unlock()
+				s.unlockLifecycle()
 			}
 			return
 		}
@@ -2065,8 +2177,10 @@ func (s *managed) goIdle() {
 	if s.m.ctx.Err() != nil {
 		return
 	}
-	s.lifecycle.Lock()
-	defer s.lifecycle.Unlock()
+	if s.lockLifecycleCtx(s.m.ctx) != nil {
+		return
+	}
+	defer s.unlockLifecycle()
 	s.mu.Lock()
 	running, direct, port := s.state == Running, s.direct, s.Service.Port
 	s.mu.Unlock()
@@ -2091,27 +2205,46 @@ func (s *managed) goIdle() {
 // stop stops the container, if it is running or starting, and leaves the
 // Service in state.
 func (s *managed) stop(ctx context.Context, state string) error {
-	s.lifecycle.Lock()
-	defer s.lifecycle.Unlock()
+	s.lockLifecycle()
+	defer s.unlockLifecycle()
 	return s.stopLocked(ctx, state)
 }
 
 // stopLocked is stop for a caller holding s.lifecycle.
 func (s *managed) stopLocked(ctx context.Context, state string) error {
-	// Cancel and drain any in-flight Engine.Start before stopping so a
-	// late-starting container cannot come up after Down or Close returns.
+	// Wait for any in-flight Engine.Start to finish within ctx (or a short
+	// grace period when ctx has no deadline) before cancelling it, so an
+	// accepted HTTP /start completes before we stop the container instead of
+	// racing ahead of Stop.
 	s.mu.Lock()
 	op := s.startOp
 	s.mu.Unlock()
+	interruptedStart := false
 	if op != nil {
-		op.cancel()
-		<-op.done
+		waitCtx := ctx
+		var waitCancel context.CancelFunc
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			waitCtx, waitCancel = context.WithTimeout(ctx, min(s.m.opts.StartTimeout, 5*time.Second))
+		}
+		select {
+		case <-op.done:
+		case <-waitCtx.Done():
+			interruptedStart = true
+			op.cancel()
+			<-op.done
+		}
+		if waitCancel != nil {
+			waitCancel()
+		}
 		s.mu.Lock()
 		if s.startOp == op {
 			s.startOp = nil
 		}
 		if op.id != "" {
 			s.containerID = op.id
+		}
+		if interruptedStart || errors.Is(op.err, context.Canceled) || errors.Is(op.err, context.DeadlineExceeded) {
+			s.ambiguousStart = true
 		}
 		s.mu.Unlock()
 	}
@@ -2130,17 +2263,23 @@ func (s *managed) stopLocked(ctx context.Context, state string) error {
 		s.activity.Reset()
 		s.closeConns()
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), container.StopTimeout+20*time.Second)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), container.StopTimeout+20*time.Second)
 	defer cancel()
-	if err := s.stopContainer(ctx, specName, containerID); err != nil {
+	if err := s.stopContainer(stopCtx, specName, containerID); err != nil {
 		// Keep monitoring and current state intact when Stop fails so a
 		// running direct container does not lose its liveness watchdog.
 		return fmt.Errorf("stopping Service %s: %w", s.Name(), err)
 	}
+	if interruptedStart && s.m.ctx.Err() == nil {
+		// Start was cancelled mid-flight while the engine may still finish
+		// starting asynchronously: retain active/ambiguous tracking and port
+		// reservations so Manager.Close still stops any late-starting container.
+		return fmt.Errorf("stopping Service %s while start was still in flight: %w", s.Name(), context.DeadlineExceeded)
+	}
 	s.stopDirectWatchLocked()
 	s.releaseReservedPortsLocked()
 	s.mu.Lock()
-	s.state, s.containerActive, s.containerID, s.addr, s.ports, s.portVerified, s.direct = state, false, "", "", nil, nil, false
+	s.state, s.containerActive, s.ambiguousStart, s.specStale, s.containerID, s.addr, s.ports, s.portVerified, s.direct = state, false, false, false, "", "", nil, nil, false
 	s.mu.Unlock()
 	if wasDirect && !unserved && s.m.ctx.Err() == nil {
 		s.startListeners(false, false)

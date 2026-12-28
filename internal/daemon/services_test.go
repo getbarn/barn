@@ -261,3 +261,122 @@ kind = "redis-ping"
 		t.Fatalf("redis:6 status after warmDirectServices = (%+v, %v), want Running", st, ok)
 	}
 }
+
+type blockStopEngine struct {
+	*containertest.Fake
+	target      string
+	stopEntered chan struct{}
+	once        sync.Once
+	releaseStop chan struct{}
+}
+
+func (e *blockStopEngine) Stop(ctx context.Context, name string) error {
+	if name == e.target {
+		e.once.Do(func() { close(e.stopEntered) })
+		<-e.releaseStop
+	}
+	return e.Fake.Stop(ctx, name)
+}
+
+func TestServiceRegisteredDuringPluginUpdateReceivesNewEngine(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := paths.Paths{
+		ConfigDir: filepath.Join(dir, "config"),
+		StateDir:  filepath.Join(dir, "state"),
+		CacheDir:  filepath.Join(dir, "cache"),
+		Socket:    filepath.Join(dir, "barn.sock"),
+	}
+	if err := os.MkdirAll(p.ConfigDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	writePlugin := func(sub, ver, cmdLine string) string {
+		pd := filepath.Join(dir, sub)
+		if err := os.MkdirAll(pd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pd, "plugin.json"), []byte(`{"name":"redis","version":"`+ver+`","api_version":1,"engines":["redis.toml"]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pd, "redis.toml"), []byte(`
+name = "redis"
+default_version = "7"
+image = "docker.io/library/redis"
+port = 6379
+data_dir = "/data"
+`+cmdLine+`
+[[ready]]
+kind = "redis-ping"
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return pd
+	}
+	v1 := writePlugin("src-v1", "1.0.0", "")
+	v2 := writePlugin("src-v2", "1.1.0", `command = ["redis-server", "--appendonly", "yes"]`)
+
+	host, err := plugin.Open(plugin.Options{Dir: p.Plugins(), GlobalConfig: p.GlobalConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { host.Close() })
+	if _, _, err := host.Add(v1); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := registry.Open(p.Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &blockStopEngine{
+		Fake:        containertest.New(),
+		target:      "test-race-upd-redis-7",
+		stopEntered: make(chan struct{}),
+		releaseStop: make(chan struct{}),
+	}
+	d := &Daemon{
+		cfg:      Config{Paths: p, ServiceHosts: []string{"127.0.0.1"}},
+		log:      slog.New(slog.DiscardHandler),
+		plugins:  host,
+		registry: reg,
+		services: service.New(service.Options{
+			Engine: eng,
+			Clock:  clock.Real(),
+			Hosts:  []string{"127.0.0.1"},
+			Prefix: "test-race-upd",
+		}),
+	}
+	t.Cleanup(func() { d.services.Close(context.Background()) })
+
+	// Register and start redis:7 under v1.
+	d.serveServices([]recipe.Service{{Engine: "redis", Version: "7"}})
+	if err := d.services.Up(context.Background(), "redis:7"); err != nil {
+		t.Fatalf("Up redis:7: %v", err)
+	}
+
+	// Start updating plugin to v2; it blocks while stopping redis:7.
+	updDone := make(chan error, 1)
+	go func() {
+		added, replaced, err := d.plugins.AddFromWithHook(v2, plugin.CatalogSource, d.pluginAddHooks(context.Background()))
+		if err == nil && replaced != nil {
+			d.reconcileUpdatedServices(context.Background(), added)
+		}
+		updDone <- err
+	}()
+	<-eng.stopEntered
+
+	// Register redis:6 concurrently while v2 update is in flight.
+	d.serveServices([]recipe.Service{{Engine: "redis", Version: "6"}})
+	close(eng.releaseStop)
+
+	if err := <-updDone; err != nil {
+		t.Fatalf("plugin update failed: %v", err)
+	}
+	st, ok := d.services.Status("redis:6")
+	if !ok {
+		t.Fatal("redis:6 not served")
+	}
+	if len(st.Engine.Command) == 0 || st.Engine.Command[0] != "redis-server" {
+		t.Fatalf("redis:6 registered during Plugin update retained stale Engine command %v", st.Engine.Command)
+	}
+}

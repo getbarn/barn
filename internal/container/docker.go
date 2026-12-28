@@ -104,7 +104,10 @@ func (e *Docker) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	resp, err := e.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
@@ -257,7 +260,10 @@ func (e *Docker) pull(ctx context.Context, image string) error {
 	}
 	resp, err := e.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -646,20 +652,18 @@ func (e *Docker) StopVerified(ctx context.Context, name, expectedID, expectedSer
 		// if so, without silently stopping an unrelated replacement.
 		orig, oerr := e.inspect(ctx, expectedID)
 		if oerr == nil && isBarnContainer(orig, expectedService) {
-			if !orig.State.Running {
-				return nil
-			}
 			return e.stopByID(ctx, orig.ID)
 		}
 		if oerr != nil && !isStatus(oerr, http.StatusNotFound) {
 			return oerr
 		}
 		// Original container is gone; stop the current Barn-owned container
-		// for the same Service if it is running.
+		// for the same Service.
 	}
-	if !c.State.Running {
-		return nil
-	}
+	// Always send POST /stop for an existing Barn container even when inspect
+	// reports Running=false: engines treat stopping a stopped container as
+	// 304 Not Modified (no-op), while an accepted in-flight /start is
+	// serialized and stopped rather than escaping cleanup.
 	return e.stopByID(ctx, cmp.Or(c.ID, target))
 }
 
@@ -733,7 +737,10 @@ func (e *Docker) ExecVerified(ctx context.Context, name, expectedID, expectedSer
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := e.client().Do(req)
 	if err != nil {
-		return Output{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return Output{}, err
+		}
+		return Output{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

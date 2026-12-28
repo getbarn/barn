@@ -71,21 +71,16 @@ func (d *Daemon) updateHandAdded(ctx context.Context, name string, req api.Updat
 	if len(was.Generators) > 0 {
 		generated = d.generatedFiles(name)
 	}
-	p, _, err = d.plugins.AddPreviewedWithHook(
-		src, source, was.Global, req.Digest, // a machine-wide Plugin stays machine-wide
-		func(added plugin.Plugin, _ *plugin.Plugin) error {
-			return d.updateServices(ctx, added)
-		},
-		func(prev plugin.Plugin) {
-			d.rollbackServices(ctx, prev)
-		},
-	)
+	p, replaced, err := d.plugins.AddPreviewedWithHook(src, source, was.Global, req.Digest, d.pluginAddHooks(ctx)) // a machine-wide Plugin stays machine-wide
 	if errors.Is(err, plugin.ErrChanged) {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeSourceChanged,
 			Message: fmt.Sprintf("%s changed since it was shown, so Plugin %s wasn't updated; run `barn plugin update %s` again to see what it has now", source, name, name)}
 	}
 	if err != nil {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeInvalidPlugin, Message: err.Error()}
+	}
+	if replaced != nil {
+		d.reconcileUpdatedServices(ctx, p)
 	}
 	d.log.Info("Plugin updated", "plugin", p.Name, "from", was.Version, "to", p.Version, "source", p.Source, "sha256", p.SHA256)
 	res.Plugin = apiPlugin(p)

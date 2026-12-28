@@ -44,3 +44,27 @@ func (d *Daemon) rollbackServices(ctx context.Context, old plugin.Plugin) {
 		d.log.Error("rolling back Service updates after failed Plugin commit", "plugin", old.Name, "err", err)
 	}
 }
+
+func (d *Daemon) pluginAddHooks(ctx context.Context) plugin.AddHooks {
+	return plugin.AddHooks{
+		BeforeCommit: func(added plugin.Plugin, _ *plugin.Plugin) error {
+			return d.updateServices(ctx, added)
+		},
+		CommitLock: func() func() {
+			d.servicePluginMu.Lock()
+			return d.servicePluginMu.Unlock
+		},
+		Rollback: func(old plugin.Plugin) {
+			d.rollbackServices(ctx, old)
+		},
+	}
+}
+
+// reconcileUpdatedServices catches any Service registered concurrently with
+// the old Engine manifest during BeforeCommit (before CommitLock swapped the
+// Plugin) and brings it onto the newly committed Plugin p.
+func (d *Daemon) reconcileUpdatedServices(ctx context.Context, p plugin.Plugin) {
+	if err := d.updateServices(ctx, p); err != nil {
+		d.log.Error("reconciling Services after Plugin update", "plugin", p.Name, "err", err)
+	}
+}

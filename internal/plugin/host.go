@@ -301,27 +301,39 @@ func readSource(src string) (Plugin, error) {
 // Plugin that was previewed.
 var ErrChanged = errors.New("the Plugin's source changed since it was previewed")
 
+// AddHooks are optional transactional hooks around installing a Plugin.
+type AddHooks struct {
+	// BeforeCommit runs outside Host's lock when replacing an existing Plugin,
+	// before the new Plugin is written into place. Returning an error aborts
+	// installation with the previous Plugin untouched.
+	BeforeCommit func(added Plugin, replacing *Plugin) error
+	// CommitLock, if set, is called immediately before acquiring Host's write
+	// lock to swap the Plugin in memory and on disk, and its returned unlock
+	// func runs right after Host's write lock is released.
+	CommitLock func() (unlock func())
+	// Rollback runs if the final disk/memory commit fails after BeforeCommit
+	// succeeded.
+	Rollback func(old Plugin)
+}
+
 // Add installs the Plugin in the directory src, copying its manifest and
 // module so that later changes to src don't change what runs. A Plugin of the
 // same name is replaced. It returns the Plugin added and the one it
 // replaced, if any. See AddGlobal for a machine-wide Plugin.
 func (h *Host) Add(src string) (added Plugin, replaced *Plugin, err error) {
-	return h.add(src, src, false, "", nil, nil)
+	return h.add(src, src, false, "", AddHooks{})
 }
 
 // AddFrom is Add for a Plugin unpacked into src from somewhere else, such as
 // the Catalog (CatalogSource), which it records as where it came from.
 func (h *Host) AddFrom(src, source string) (added Plugin, replaced *Plugin, err error) {
-	return h.add(src, source, false, "", nil, nil)
+	return h.add(src, source, false, "", AddHooks{})
 }
 
-// AddFromWithHook is AddFrom that runs beforeCommit (when replacing an
-// existing Plugin) before replacing the installed Plugin on disk and in memory.
-// If beforeCommit fails, the previous Plugin stays intact; if the final disk
-// commit fails after beforeCommit succeeded, rollback is called with the
-// previous Plugin.
-func (h *Host) AddFromWithHook(src, source string, beforeCommit func(added Plugin, replacing *Plugin) error, rollback func(old Plugin)) (added Plugin, replaced *Plugin, err error) {
-	return h.add(src, source, false, "", beforeCommit, rollback)
+// AddFromWithHook is AddFrom with transactional pre-commit, commit-lock, and
+// rollback hooks.
+func (h *Host) AddFromWithHook(src, source string, hooks AddHooks) (added Plugin, replaced *Plugin, err error) {
+	return h.add(src, source, false, "", hooks)
 }
 
 // AddPreviewed is AddFrom (or AddGlobal, if global) for a Plugin the
@@ -331,22 +343,22 @@ func (h *Host) AddPreviewed(src, source string, global bool, digest string) (add
 	if digest == "" {
 		return Plugin{}, nil, errors.New("no previewed Plugin to add")
 	}
-	return h.add(src, source, global, digest, nil, nil)
+	return h.add(src, source, global, digest, AddHooks{})
 }
 
-// AddPreviewedWithHook is AddPreviewed with transactional pre-commit and
-// rollback hooks (see AddFromWithHook).
-func (h *Host) AddPreviewedWithHook(src, source string, global bool, digest string, beforeCommit func(added Plugin, replacing *Plugin) error, rollback func(old Plugin)) (added Plugin, replaced *Plugin, err error) {
+// AddPreviewedWithHook is AddPreviewed with transactional pre-commit,
+// commit-lock, and rollback hooks.
+func (h *Host) AddPreviewedWithHook(src, source string, global bool, digest string, hooks AddHooks) (added Plugin, replaced *Plugin, err error) {
 	if digest == "" {
 		return Plugin{}, nil, errors.New("no previewed Plugin to add")
 	}
-	return h.add(src, source, global, digest, beforeCommit, rollback)
+	return h.add(src, source, global, digest, hooks)
 }
 
 // add installs the Plugin in src, recording source as where it came from
 // and whether it is machine-wide (see AddGlobal), if its Digest is digest
 // (any, if "").
-func (h *Host) add(src, source string, global bool, digest string, beforeCommit func(added Plugin, replacing *Plugin) error, rollback func(old Plugin)) (added Plugin, replaced *Plugin, err error) {
+func (h *Host) add(src, source string, global bool, digest string, hooks AddHooks) (added Plugin, replaced *Plugin, err error) {
 	p, err := h.Inspect(src)
 	if err != nil {
 		return Plugin{}, nil, err
@@ -390,26 +402,36 @@ func (h *Host) add(src, source string, global bool, digest string, beforeCommit 
 	existing, hasExisting := h.plugins[p.Name]
 	h.mu.RUnlock()
 	ranHook := false
-	if hasExisting && beforeCommit != nil {
-		if err := beforeCommit(p, &existing); err != nil {
+	if hasExisting && hooks.BeforeCommit != nil {
+		if err := hooks.BeforeCommit(p, &existing); err != nil {
 			return Plugin{}, nil, err
 		}
 		ranHook = true
 	}
 
+	var unlockCommit func()
+	if hooks.CommitLock != nil {
+		unlockCommit = hooks.CommitLock()
+	}
 	h.mu.Lock()
 	dir := filepath.Join(h.opts.Dir, p.Name)
 	if err := os.RemoveAll(dir); err != nil {
 		h.mu.Unlock()
-		if ranHook && rollback != nil {
-			rollback(existing)
+		if unlockCommit != nil {
+			unlockCommit()
+		}
+		if ranHook && hooks.Rollback != nil {
+			hooks.Rollback(existing)
 		}
 		return Plugin{}, nil, err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		h.mu.Unlock()
-		if ranHook && rollback != nil {
-			rollback(existing)
+		if unlockCommit != nil {
+			unlockCommit()
+		}
+		if ranHook && hooks.Rollback != nil {
+			hooks.Rollback(existing)
 		}
 		return Plugin{}, nil, err
 	}
@@ -421,6 +443,9 @@ func (h *Host) add(src, source string, global bool, digest string, beforeCommit 
 	h.runtime.forget(p.Name)
 	h.rebuildSnapshotLocked()
 	h.mu.Unlock()
+	if unlockCommit != nil {
+		unlockCommit()
+	}
 	return p, replaced, nil
 }
 

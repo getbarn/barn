@@ -17,7 +17,7 @@ import (
 
 // AddGlobal is AddFrom for a machine-wide Plugin.
 func (h *Host) AddGlobal(src, source string) (added Plugin, replaced *Plugin, err error) {
-	return h.add(src, source, true, "", nil, nil)
+	return h.add(src, source, true, "", AddHooks{})
 }
 
 // turnedOn are the Plugins the global config and the Project's config files
