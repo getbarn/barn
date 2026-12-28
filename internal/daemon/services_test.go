@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -209,12 +210,18 @@ func TestWarmDirectServicesRegistersNewlyConfiguredService(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(`{"name":"redis","version":"1.1.0","api_version":2,"engines":["redis.toml"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	freeLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// redis:6 listens on port/10*100+6 (engine.Manifest.Ports): pick a port
+	// for which that is free, and below the ephemeral ports, which other
+	// tests' listeners take at random.
+	var port int
+	for {
+		port = 1100 + rand.IntN(2000)
+		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port/10*100+6)))
+		if err == nil {
+			ln.Close()
+			break
+		}
 	}
-	port := freeLn.Addr().(*net.TCPAddr).Port
-	freeLn.Close()
 	if err := os.WriteFile(filepath.Join(pluginDir, "redis.toml"), []byte(`
 name = "redis"
 default_version = "7"
