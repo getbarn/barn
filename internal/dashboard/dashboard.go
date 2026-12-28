@@ -6,7 +6,8 @@
 // build step and no dependencies: what is in the repository is what the
 // browser runs. Each page of the Dashboard has its own URL (/projects/<name>,
 // /logs…); the daemon answers every such path with index.html and the page
-// routes on the client. See static/app.js for how pages are added.
+// routes on the client. static/app.js says how it fits together,
+// and DESIGN.md has the rules for how it looks and behaves.
 package dashboard
 
 import (

@@ -3,32 +3,37 @@
 // Worktree or Service). Plugins supply no UI of their own; this draws them.
 // An action runs the Plugin's command (POST
 // /v1/plugins/{plugin}/commands/{command}) and shows its result in a dialog.
-import { modal } from "./confirm.js";
+import { post } from "./api.js";
+import { show } from "./dialog.js";
 import { h } from "./dom.js";
+import { plain } from "./text.js";
 
 // pluginLinks are the item's links, opening in a new tab.
 export function pluginLinks(item) {
   return (item.links ?? []).map((l) =>
-    h("a", { class: "plugin-link", href: href(l.url), target: "_blank", rel: "noopener", title: `from Plugin ${l.plugin}` }, l.label));
+    h("a", { class: "link", href: href(l.url), target: "_blank", rel: "noopener", title: `From the ${l.plugin} plugin` }, l.label));
 }
 
 // pluginBadges are the item's badges.
 export function pluginBadges(item) {
   return (item.badges ?? []).map((b) =>
-    h("span", { class: "badge plugin-badge", title: b.title || `from Plugin ${b.plugin}` }, b.text));
+    h("span", { class: "badge", title: b.title || `From the ${b.plugin} plugin` }, b.text));
 }
 
-// pluginActions are the item's actions as { label, run() } (see
-// dash.worktreeActions), each running its command in the Worktree at dir.
-export function pluginActions(dash, item, dir) {
-  return (item.actions ?? []).map((a) => ({
-    label: a.label,
-    run: async () => {
-      const res = await dash.api.post(`/v1/plugins/${encodeURIComponent(a.plugin)}/commands/${encodeURIComponent(a.command)}`,
-        { dir, args: a.args ?? [] });
-      showResult(a, res);
-    },
-  }));
+// runAction runs the action a's command in the Worktree at dir and shows what
+// it did.
+export async function runAction(a, dir) {
+  const res = await post(`/v1/plugins/${encodeURIComponent(a.plugin)}/commands/${encodeURIComponent(a.command)}`, { dir, args: a.args ?? [] });
+  const effects = res.effects ?? [];
+  const warnings = res.warnings ?? [];
+  show({ title: a.label, body: [
+    h("p", { class: "mono muted" }, `barn ${a.plugin} ${[a.command, ...(a.args ?? [])].join(" ")}`),
+    effects.map((e) => h("pre", { class: "log", tabindex: "0" }, h("span", { class: "line" }, e.command ? `$ ${e.command.join(" ")}` : e.kind),
+      e.output ? plain(e.output).replace(/\n$/, "").split("\n").map((line) => h("span", { class: "line" }, line || " ")) : "")),
+    warnings.map((text) => h("p", {}, h("b", {}, "Warning: "), text)),
+    res.error ? h("p", { class: "bad" }, res.error) : "",
+    !res.error && !effects.length && !warnings.length ? "Done." : "",
+  ] });
 }
 
 // href is url, keeping the port the Dashboard is served on for a URL under
@@ -44,26 +49,4 @@ export function href(url) {
   } catch {
     return url;
   }
-}
-
-// showResult shows what an action's command did: each command it ran with
-// its output, its warnings, and why it failed if it did.
-function showResult(a, res) {
-  const close = h("button", { type: "button" }, "Close");
-  const dialog = modal({
-    title: a.label,
-    subtitle: h("span", { class: "mono" }, `barn ${a.plugin} ${[a.command, ...(a.args ?? [])].join(" ")}`),
-    className: "result",
-    body: [
-      ...(res.effects ?? []).map((e) => h("div", {},
-        e.command ? h("code", {}, "$ " + e.command.join(" ")) : h("code", {}, e.kind),
-        e.output ? h("pre", {}, e.output) : "")),
-      ...(res.warnings ?? []).map((w) => h("p", { class: "warning" }, "Warning: ", w)),
-      res.error ? h("p", { class: "error" }, res.error) : "",
-      !res.error && !(res.effects ?? []).length && !(res.warnings ?? []).length ? h("p", {}, "Done.") : "",
-    ],
-    footer: [close],
-  });
-  close.addEventListener("click", () => dialog.close());
-  close.focus();
 }

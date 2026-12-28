@@ -1,121 +1,73 @@
-// The router picks the page the URL names and shows it, with the History
-// API: following a link to one of the Dashboard's own pages, or
-// dash.navigate(href), changes the URL and the page without reloading, and
-// Back and Forward go between them. The daemon serves the Dashboard for
-// every such path, so reloading or opening a bookmark shows the same page.
+// The Dashboard's URLs. The daemon answers every one of them with
+// index.html, so reloading a page or opening a bookmark shows it again.
 //
-// A page's path is matched segment by segment; ":name" matches any one
-// segment, which the page gets decoded in route.params.name.
-import { h } from "./dom.js";
+//   /                                  Home
+//   /projects/<name>                   Home, with the Project's panel open
+//   /projects/<name>?worktree=<name>&tab=<tab>[&process=<name>]
+//                                      Home, with a Worktree's panel open
+//                                      (worktree= names the main one)
+//   /logs?dir=<path>[&process=<name>]  a Worktree's output, full page
+//   /services /orphans /plugins /devices
 
-export function createRouter(pages, el, scoped, dash) {
-  const routes = pages.map((page) => ({ page, segments: split(page.path) }));
-  let leaving = null; // aborts when the page shown is left
+const pages = ["logs", "services", "orphans", "plugins", "devices"];
 
-  const router = {
-    route: null,
-    start() {
-      document.addEventListener("click", follow);
-      window.addEventListener("popstate", show);
-      show();
-    },
-    navigate(href, { replace = false } = {}) {
-      const url = new URL(href, location.href);
-      if (url.origin !== location.origin || url.pathname.startsWith("/api/")) {
-        location.assign(url.href);
-        return;
-      }
-      if (url.href !== location.href) {
-        history[replace ? "replaceState" : "pushState"](null, "", url.href);
-      }
-      show();
-      window.scrollTo(0, 0);
-    },
-  };
-
-  // follow turns a plain click on a link to one of the Dashboard's pages
-  // into navigate, leaving the browser everything else: links to other
-  // sites and Domains, new tabs, downloads and modified clicks.
-  function follow(e) {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
-      return;
-    }
-    const a = e.target.closest?.("a[href]");
-    if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download") || a.origin !== location.origin ||
-      a.pathname.startsWith("/api/")) {
-      return;
-    }
-    if (a.pathname === location.pathname && a.search === location.search && a.hash) {
-      return; // a jump within the page
-    }
-    e.preventDefault();
-    router.navigate(a.href);
-  }
-
-  function show() {
-    leaving?.abort();
-    leaving = new AbortController();
-    const url = new URL(location.href);
-    const found = match(url.pathname);
-    const page = found?.page ?? notFound;
-    const route = { page: page.id, path: url.pathname, params: found?.params ?? {}, query: url.searchParams };
-    router.route = route;
-    const title = typeof page.title === "function" ? page.title(route) : page.title;
-    document.title = title ? `${title} · Barn` : "Barn";
-    const container = h("div", { class: "page", "data-page": page.id });
-    el.replaceChildren(container);
-    dash.report("");
+// parse returns the route url names: { page, project, worktree, tab, dir,
+// process }. page is "home" for Home with or without a panel, and
+// "not-found" for a path that names nothing. worktree is null for a Project's
+// own panel and "" for its main Worktree.
+export function parse(url) {
+  const { searchParams: q } = url;
+  const route = { page: "not-found", project: null, worktree: null, tab: q.get("tab") ?? "", dir: q.get("dir") ?? "", process: q.get("process") ?? "" };
+  const path = url.pathname.split("/").filter(Boolean);
+  if (path.length === 0) {
+    route.page = "home";
+  } else if (path.length === 1 && pages.includes(path[0])) {
+    route.page = path[0];
+  } else if (path.length === 2 && path[0] === "projects") {
     try {
-      page.show(container, scoped(leaving.signal), route);
-    } catch (err) {
-      console.error(err);
-      dash.report(err.message);
+      route.project = decodeURIComponent(path[1]);
+      route.worktree = q.get("worktree");
+      route.page = "home";
+    } catch {
+      // Not a name: there is no such page.
     }
-    dash.emit("route", route);
   }
+  return route;
+}
 
-  function match(pathname) {
-    const got = split(pathname);
-    for (const { page, segments } of routes) {
-      if (segments.length !== got.length) {
-        continue;
-      }
-      const params = {};
-      let ok = true;
-      for (let i = 0; i < segments.length && ok; i++) {
-        if (segments[i].startsWith(":")) {
-          try {
-            params[segments[i].slice(1)] = decodeURIComponent(got[i]);
-          } catch {
-            ok = false;
-          }
-        } else {
-          ok = segments[i] === got[i];
-        }
-      }
-      if (ok) {
-        return { page, params };
-      }
-    }
+export function projectHref(p) {
+  return `/projects/${encodeURIComponent(p.name)}`;
+}
+
+// panelHref is Home with Worktree x's panel open on tab, or, without tab, on
+// the one that suits its state.
+export function panelHref({ p, w }, tab, process) {
+  const q = new URLSearchParams({ worktree: w.name ?? "" });
+  if (tab) {
+    q.set("tab", tab);
+  }
+  if (process) {
+    q.set("process", process);
+  }
+  return `${projectHref(p)}?${q}`;
+}
+
+// logsHref is the Logs page for the Worktree at dir: all its Processes, or
+// just process.
+export function logsHref(dir, process) {
+  return "/logs?" + new URLSearchParams(process ? { dir, process } : { dir });
+}
+
+// ownLink is the URL of the link that click e follows to one of the
+// Dashboard's own pages, or null for what the browser should do itself:
+// links to other sites, new tabs, downloads and modified clicks.
+export function ownLink(e) {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
     return null;
   }
-
-  return router;
+  const a = e.target.closest?.("a[href]");
+  if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download") || a.origin !== location.origin || /^\/(api|ca)(\/|$)/.test(a.pathname)) {
+    return null;
+  }
+  return a.href;
 }
-
-function split(path) {
-  return path.split("/").filter(Boolean);
-}
-
-// notFound is shown for a path that names none of the pages.
-const notFound = {
-  id: "not-found",
-  title: "Not found",
-  show(el, dash, route) {
-    el.append(
-      h("header", { class: "ph" }, h("div", {}, h("h1", {}, "No such page"),
-        h("div", { class: "meta" }, h("span", { class: "mono" }, route.path)))),
-      h("div", { class: "body" }, h("p", { class: "empty" },
-        "The Dashboard has no page here. Go to the ", h("a", { href: "/" }, "Overview"), ".")));
-  },
-};

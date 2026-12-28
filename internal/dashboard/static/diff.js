@@ -1,62 +1,42 @@
-// The diff dialog: one changed file's diff against HEAD, or one commit's
-// patch, of a Worktree (GET /v1/worktree/diff), opened from the lists of
-// changed files and commits in its row on the Project page.
-import { notice } from "./confirm.js";
+// The diffs in a Worktree's Changes tab: one changed file against HEAD, or
+// one commit's patch (GET /v1/worktree/diff), read each time its <details>
+// is opened.
+import * as api from "./api.js";
 import { h } from "./dom.js";
+import { shell } from "./text.js";
 
-// showDiff opens the dialog for changed file path, or for commit (a hash
-// with its subject), of Worktree w of Project p, reading the diff as it
-// opens. It resolves once the dialog is closed.
-export function showDiff(dash, p, w, { path, commit }) {
-  const name = w.name || "main";
-  const body = h("div", { class: "diff-view" }, h("p", { class: "empty" }, "Reading…"));
-  const q = { dir: w.path, ...(path ? { path } : { commit: commit.hash }) };
-  dash.api.get("/v1/worktree/diff?" + new URLSearchParams(q)).then((res) => {
-    body.replaceChildren(...diffLines(res.diff, path ? "file" : "commit"),
-      res.truncated ? h("p", { class: "diff-cut" }, "The diff stops here: it's over 1 MiB. Run ",
-        h("code", {}, path ? `git diff HEAD -- ${path}` : `git show ${commit.hash.slice(0, 12)}`), " in the Worktree for all of it.") : "");
-  }, (err) => {
-    body.replaceChildren(h("p", { class: "dlg-error" }, err.message));
-  });
-  return notice({
-    title: path ?? `${commit.hash.slice(0, 7)} ${commit.subject}`,
-    subtitle: [p.name, " · ", name, path ? " · uncommitted changes against HEAD" : ""],
-    className: "diff",
-    body: [body],
-  });
-}
-
-// diffLines are the lines of a unified diff, each coloured by what it is:
-// a file's header, a hunk's header, an added, removed or unchanged line.
-// A commit's own header and message, before its first file, are muted.
-function diffLines(text, kind) {
-  if (!text) {
-    return [h("p", { class: "empty" }, kind === "file" ? "No changes git can show as text." : "This commit changes no files.")];
+// loadDiff fills details (see change in views/worktree.js).
+export async function loadDiff(details) {
+  const el = details.querySelector("[data-diff]");
+  const { dir, path, commit } = details.dataset;
+  if (!el.firstChild) {
+    el.replaceChildren(h("p", { class: "muted" }, "Reading…"));
   }
-  let inFile = false;
-  return text.replace(/\n$/, "").split("\n").map((line) => {
-    if (line.startsWith("diff --git ") || line.startsWith("diff --cc ")) {
-      inFile = true;
+  try {
+    const res = await api.get("/v1/worktree/diff?" + new URLSearchParams(path ? { dir, path } : { dir, commit }));
+    el.replaceChildren(...lines(res.diff ?? "", path ?? "this commit"));
+    if (res.truncated) {
+      el.append(h("p", { class: "muted" }, "The diff stops here, at 1 MiB. Run ",
+        h("code", {}, path ? `git diff HEAD -- ${shell(path)}` : `git show ${commit.slice(0, 12)}`), " in the worktree for all of it."));
     }
-    return h("div", { class: `dl dl-${lineKind(line, inFile)}` }, line || " ");
-  });
+  } catch (err) {
+    el.replaceChildren(h("p", { class: "bad" }, err.message));
+  }
 }
 
-function lineKind(line, inFile) {
-  if (!inFile) {
-    return /^(commit|Author|AuthorDate|Commit|CommitDate|Date|Merge):? /.test(line) ? "meta" : "msg";
+function lines(diff, what) {
+  if (diff.trim() === "") {
+    return [h("p", { class: "muted" }, "No text changes.")];
   }
-  if (/^(diff |index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index|rename |copy |Binary files )/.test(line)) {
-    return "meta";
-  }
-  if (line.startsWith("@@")) {
-    return "hunk";
-  }
-  if (line.startsWith("+")) {
-    return "add";
-  }
-  if (line.startsWith("-")) {
-    return "del";
-  }
-  return line.startsWith("\\") ? "meta" : "ctx";
+  // What comes before a file's first hunk is git's header, not a change.
+  let inHunk = false;
+  return [h("pre", { class: "diff", tabindex: "0", "aria-label": `Changes in ${what}` }, diff.replace(/\n$/, "").split("\n").map((line) => {
+    if (line.startsWith("diff --")) {
+      inHunk = false;
+    } else if (line.startsWith("@@")) {
+      inHunk = true;
+    }
+    const kind = !inHunk || line.startsWith("\\") ? "header" : { "@": "hunk", "+": "added", "-": "removed" }[line[0]];
+    return h("span", { "data-line": kind }, line || " ");
+  }))];
 }
