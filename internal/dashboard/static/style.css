@@ -469,27 +469,23 @@ button.link {
   }
 }
 
-/* A Project's colour. None is red: red means something failed. */
-.swatch {
+/* A Project's initials, always grey: colour means status. One letter or two,
+   it has the same width, so the names after it line up. */
+.project-icon {
+  display: grid;
   flex: none;
-  width: 10px;
-  height: 10px;
-  margin-top: -3px;
-  border-radius: 2px;
-  background: oklch(0.52 0.17 255);
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  padding-top: 2px;
+  border-radius: var(--radius);
+  background: color-mix(in oklab, currentColor 11%, transparent);
+  color: var(--ink);
+  font: 700 11px/1 var(--font);
+  user-select: none;
 
-  &[data-color="1"] { background: oklch(0.55 0.13 155); }
-  &[data-color="2"] { background: oklch(0.68 0.16 60); }
-  &[data-color="3"] { background: oklch(0.5 0.17 320); }
-  &[data-color="4"] { background: oklch(0.56 0.1 205); }
-  &[data-color="5"] { background: oklch(0.45 0.09 120); }
-  &[data-color="6"] { background: oklch(0.42 0.13 285); }
-  &[data-color="7"] { background: oklch(0.48 0.07 65); }
-}
-
-@media (prefers-color-scheme: dark) {
-  .swatch {
-    filter: brightness(1.35);
+  & + span {
+    padding-top: 3px;
   }
 }
 
@@ -940,6 +936,7 @@ button.link {
   }
 
   & b {
+    padding-top: 4px;
     font-weight: 700;
     overflow-wrap: anywhere;
   }
@@ -1008,6 +1005,10 @@ button.link {
 
   &:has(.tile-name:active) {
     background: var(--press);
+  }
+
+  & .project {
+    margin-top: 4px;
   }
 
   & .pin {
@@ -1157,7 +1158,7 @@ body:has(#search:focus) [data-k="found"] .tile:first-child {
       max-width: 100%;
       min-height: 36px;
       margin-left: -8px;
-      padding: 2px 8px 0;
+      padding: 0 8px;
       border: 0;
       border-radius: var(--radius);
       background: none;
@@ -2144,6 +2145,7 @@ body[data-still] :is(#dim, #panel) {
     & .project {
       grid-row: 2;
       grid-column: 2;
+      margin-top: 0;
     }
   }
 
@@ -2215,7 +2217,7 @@ body[data-still] :is(#dim, #panel) {
         color: oklch(0.8 0.01 260);
       }
 
-      & .pin[aria-pressed="true"] {
+      & :is(.pin[aria-pressed="true"], .project-icon) {
         color: oklch(1 0 0);
       }
 

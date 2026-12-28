@@ -7,7 +7,7 @@ import { h } from "../dom.js";
 import { glyph, icon } from "../icons.js";
 import { age, count, num } from "../text.js";
 import { broken, byLastUsed, hasWarnings, nameOf, newCommits, pinned, search, spare, statusLabels, statusOf } from "../worktrees.js";
-import { appLink, button, command, fixButton, peekButton, pinButton, projectLabel, status, swatch } from "./parts.js";
+import { appLink, button, command, fixButton, peekButton, pinButton, projectIcon, projectLabel, status } from "./parts.js";
 import { onPhone } from "../motion.js";
 
 const guidesURL = "https://github.com/getbarn/barn/tree/main/docs/guides";
@@ -49,7 +49,7 @@ function failures(dash) {
     h("ul", {}, (all ? failed : failed.slice(0, maxFailures)).map((x) => {
       const why = dash.reason(x);
       return h("li", { "data-k": x.id },
-        h("div", {}, h("b", {}, nameOf(x)), projectLabel(dash, x.p), h("p", { title: why }, why)),
+        h("div", {}, h("b", {}, nameOf(x)), projectLabel(x.p), h("p", { title: why }, why)),
         h("div", { class: "actions" }, peekButton(x, "logs", "See logs", "btn"), fixButton(dash, x, "quiet")));
     })),
     failed.length > maxFailures
@@ -78,7 +78,7 @@ function tiles(dash, items) {
   return h("ul", { class: "tiles" }, items.map((x) => h("li", { class: "tile", "data-k": x.id },
     appLink(x, h("b", { "data-fit": true }, nameOf(x)), { cls: "tile-name" }),
     pinButton(x),
-    projectLabel(dash, x.p),
+    projectLabel(x.p),
     h("div", { class: "tile-foot" }, status(statusOf(x.w)),
       h("span", {}, x.w.main ? "" : peekButton(x, "changes", "Changes"), peekButton(x, "logs", "Logs"))))));
 }
@@ -101,7 +101,7 @@ function everything(dash) {
     const rows = (open ? [...items] : firstOf(items)).sort((a, b) => b.w.main - a.w.main || byName(nameOf(a), nameOf(b)));
     return h("div", { class: "all-project", "data-k": p.name },
       h("h3", {}, h("button", { type: "button", "data-act": "project", "data-id": p.name, "aria-label": `Project ${p.name}` },
-        swatch(dash, p), h("span", { title: p.name }, p.name), icon("caret"))),
+        projectIcon(p), h("span", { title: p.name }, p.name), icon("caret"))),
       h("div", {}, h("ul", {}, rows.map((x) => h("li", { "data-k": x.id, "data-status": statusOf(x.w) },
         appLink(x, [glyph(statusOf(x.w)), h("b", {}, nameOf(x)), h("span", { class: "sr" }, statusLabels[statusOf(x.w)])], { cls: "row-name" }),
         h("button", { type: "button", class: "icon-btn", "data-act": "peek", "data-id": x.id, "aria-label": `Changes, logs and details of ${nameOf(x)}` }, icon("caret"))))),

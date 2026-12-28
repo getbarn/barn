@@ -30,6 +30,12 @@ export function date(t) {
   return new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+// initials is one or two letters for a name: the first of each of its first
+// two words, so "docs-site" is "DS" and "atlas" is "A".
+export function initials(name) {
+  return name.split(/[-_.\s]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0].toUpperCase()).join("");
+}
+
 // plain is a line of output without its terminal escape sequences (colours,
 // cursor moves), which tools like Vite write even into a pipe.
 export function plain(text) {

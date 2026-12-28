@@ -65,9 +65,9 @@ export function logsPage(dash) {
   const x = dash.item(dir);
   if (x) {
     return [h("a", { class: "link to-home", href: panelHref(x, "logs") }, icon("caret"), "Worktrees"),
-      pageTitle(`${nameOf(x)} logs`, openButton(x)), h("p", { class: "under-title" }, projectLabel(dash, x.p), status(statusOf(x.w))), logs(dash, x, { page: true })];
+      pageTitle(`${nameOf(x)} logs`, openButton(x)), h("p", { class: "under-title" }, projectLabel(x.p), status(statusOf(x.w))), logs(dash, x, { page: true })];
   }
   return [h("a", { class: "link to-home", href: "/" }, icon("caret"), "Worktrees"), pageTitle("Logs"),
     h("p", { class: "lede" }, dir ? "Barn has no worktree there any more. Choose another:" : "Choose a worktree to follow its output."),
-    h("ul", { class: "list" }, dash.items.map((y) => h("li", { "data-k": y.id }, h("a", { class: "link", href: logsHref(y.id) }, nameOf(y)), projectLabel(dash, y.p))))];
+    h("ul", { class: "list" }, dash.items.map((y) => h("li", { "data-k": y.id }, h("a", { class: "link", href: logsHref(y.id) }, nameOf(y)), projectLabel(y.p))))];
 }

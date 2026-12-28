@@ -23,6 +23,12 @@ Rules for Barn's own interface (the Dashboard). The website's rules are in `DESI
   Why: you lose your place when what you were reading moves.
   <!-- 2026-12-28: "One thing that I don't like is the layout shift when the sidebar is opened" -->
 
+## Color
+
+- **Colour in the Dashboard means status (running, failed, new commits), never which Project something belongs to.** A Project is marked by its initials, at most two letters, in a grey tile.
+  Why: a colour for each Project distracts from the status of the Worktrees.
+  <!-- 2026-12-28: "I see multiple colors on the screen and it distracts me from seeing the status of worktrees", then "max 2 letters initial?" and "go ahead" -->
+
 ## Interaction
 
 - **While a side panel is open, the page behind it is dimmed by 22% and `inert`. A click anywhere outside only closes the panel, and never activates what is under it.** This is for side panels, not menus.
