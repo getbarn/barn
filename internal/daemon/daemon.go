@@ -24,6 +24,7 @@ import (
 	"github.com/getbarn/barn/internal/catalog"
 	"github.com/getbarn/barn/internal/clock"
 	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/engine"
 	"github.com/getbarn/barn/internal/github"
 	"github.com/getbarn/barn/internal/paths"
 	"github.com/getbarn/barn/internal/platform"
@@ -153,10 +154,17 @@ type Daemon struct {
 
 	watcher *watcher.Watcher
 	syncMu  sync.Mutex // serialises Worktree syncs
-	// servicePluginMu serialises Service registration (Lookup + Serve) against
-	// atomic Plugin replacement commits so a Service registered mid-update
-	// cannot retain a stale Engine manifest after the commit completes.
+	// pluginChangeMu serialises installing, updating and removing Plugins,
+	// each with what it does to their Engines' Services. It is taken after
+	// catalogMu, if both are.
+	pluginChangeMu sync.Mutex
+	// servicePluginMu serialises serving a Service with its Engine's manifest
+	// (lookupEngine, then Serve) against installing or removing the Engine's
+	// Plugin, so no Service keeps the manifest of a Plugin that is gone.
 	servicePluginMu sync.RWMutex
+	// incomingEngines are the manifests a Plugin update under way is about to
+	// install. Guarded by servicePluginMu.
+	incomingEngines []*engine.Manifest
 
 	preparer *prepare.Preparer // Preparing Worktrees, see prepare.go
 	plugins  *plugin.Host      // installed Plugins, see plugins.go

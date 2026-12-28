@@ -312,7 +312,7 @@ type AddHooks struct {
 	// func runs right after Host's write lock is released.
 	CommitLock func() (unlock func())
 	// Rollback runs if the final disk/memory commit fails after BeforeCommit
-	// succeeded.
+	// succeeded. A BeforeCommit that fails undoes what it did itself.
 	Rollback func(old Plugin)
 }
 

@@ -80,6 +80,15 @@ func isStatus(err error, status int) bool {
 	return errors.As(err, &ae) && ae.status == status
 }
 
+// answered reports whether err, from do, tells what became of the request:
+// the engine refused it, or was never reached. Otherwise the engine may have
+// carried it out, or may still.
+func answered(err error) bool {
+	var ae *apiError
+	var oe *net.OpError
+	return errors.As(err, &ae) || errors.As(err, &oe) && oe.Op == "dial"
+}
+
 // do sends one request. A non-nil out is decoded from the JSON response;
 // otherwise the body is drained, which for an image pull waits for the pull.
 func (e *Docker) do(ctx context.Context, method, path string, query url.Values, body, out any) error {
@@ -528,8 +537,14 @@ func (e *Docker) StartVerified(ctx context.Context, spec Spec) (string, string, 
 		break
 	}
 	if !c.State.Running {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err() // not asked to start it
+		}
 		err := e.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(targetID)+"/start", nil, nil, nil)
 		if err != nil {
+			if !answered(err) {
+				return "", "", fmt.Errorf("starting container %s: %w: %w", spec.Name, ErrStartUnconfirmed, err)
+			}
 			return "", "", fmt.Errorf("starting container %s: %w", spec.Name, err)
 		}
 	}

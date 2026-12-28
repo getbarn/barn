@@ -29,6 +29,11 @@ type Engine interface {
 	//
 	// The container may not be ready when Start returns: the published
 	// port can accept connections before anything listens inside.
+	//
+	// An error wrapping ErrStartUnconfirmed means the engine was asked to
+	// start the container and never answered, so it may still start. After
+	// any other error, including ctx's, a container that isn't running
+	// stays that way.
 	Start(ctx context.Context, spec Spec) (addr string, err error)
 	// Stop stops the named container if it is running. A container that
 	// doesn't exist is not an error.
@@ -125,6 +130,11 @@ type VerifiedEngine interface {
 
 // ErrUnavailable means no container engine could be reached.
 var ErrUnavailable = errors.New("no container engine is available")
+
+// ErrStartUnconfirmed means the engine was asked to start a container but the
+// answer was lost (the connection broke, or the caller stopped waiting), so
+// the container may still start after Start returned.
+var ErrStartUnconfirmed = errors.New("the container engine didn't confirm the start")
 
 // ErrNotRunning means the container does not exist or is not running, so an
 // Exec command definitely never started.

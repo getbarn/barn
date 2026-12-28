@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -56,7 +57,19 @@ func TestAMappedVersionMovesToItsNewImageWithItsDataOnARealContainerEngine(t *te
 
 			writeFile(t, manifest, original)
 			mapTo(redis74)
-			withManifest(t, plugin, `{"name": "redis", "version": "99.0.0", "api_version": 1, "engines": ["redis.toml"]}`)
+			// Only its version changes: its manifest may need the Plugin API
+			// it asks for.
+			pluginJSON := filepath.Join(plugin, "plugin.json")
+			var fields map[string]any
+			if err := json.Unmarshal([]byte(readFile(t, pluginJSON)), &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields["version"] = "99.0.0"
+			updated, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, pluginJSON, string(updated))
 			assertContains(t, d.MustRunCLI(d.Home, "plugin", "update", "redis", "--yes").Stdout, "→ 99.0.0")
 
 			c = dialRedis(t, d, 6379)

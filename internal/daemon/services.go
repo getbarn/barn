@@ -24,14 +24,17 @@ import (
 // serveRecordedServices serves the Services the Registry has ports for.
 func (d *Daemon) serveRecordedServices() {
 	for _, rs := range d.registry.Services() {
-		e, ok := d.plugins.Engines().Lookup(rs.Engine)
+		d.servicePluginMu.RLock()
+		e, ok := d.lookupEngine(rs.Engine)
+		if ok {
+			d.services.Serve(service.Service{Engine: e, Version: rs.Version, Port: rs.Port})
+		}
+		d.servicePluginMu.RUnlock()
 		if !ok {
 			// Its Engine's Plugin was removed: its data is kept for
 			// when the Plugin is added again.
 			d.log.Info("not serving a Service whose Engine isn't installed", "service", rs.Name())
-			continue
 		}
-		d.services.Serve(service.Service{Engine: e, Version: rs.Version, Port: rs.Port})
 	}
 }
 
@@ -39,7 +42,7 @@ func (d *Daemon) serveRecordedServices() {
 func (d *Daemon) serveServices(services []recipe.Service) {
 	for _, s := range services {
 		d.servicePluginMu.RLock()
-		e, ok := d.plugins.Engines().Lookup(s.Engine)
+		e, ok := d.lookupEngine(s.Engine)
 		if !ok {
 			d.servicePluginMu.RUnlock()
 			continue // config rejects unknown engines

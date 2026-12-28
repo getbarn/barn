@@ -163,12 +163,16 @@ kind = "redis-ping"
 	}
 
 	d := &Daemon{services: mgr, log: slog.New(slog.DiscardHandler)}
-	err := d.updateServices(context.Background(), plugin.Plugin{
+	old := plugin.Plugin{
+		Manifest: plugin.Manifest{Name: "redis", Version: "1.1.0"},
+		Engines:  []*engine.Manifest{oldManifest},
+	}
+	err := d.pluginAddHooks(context.Background()).BeforeCommit(plugin.Plugin{
 		Manifest: plugin.Manifest{Name: "redis", Version: "1.2.0"},
 		Engines:  []*engine.Manifest{newManifest},
-	})
+	}, &old)
 	if err == nil {
-		t.Fatal("updateServices succeeded when stopping redis:7 failed")
+		t.Fatal("BeforeCommit succeeded when stopping redis:7 failed")
 	}
 	// redis:6 (which succeeded first) must be rolled back to oldManifest, and
 	// redis:7 must still hold oldManifest.
@@ -357,10 +361,7 @@ kind = "redis-ping"
 	// Start updating plugin to v2; it blocks while stopping redis:7.
 	updDone := make(chan error, 1)
 	go func() {
-		added, replaced, err := d.plugins.AddFromWithHook(v2, plugin.CatalogSource, d.pluginAddHooks(context.Background()))
-		if err == nil && replaced != nil {
-			d.reconcileUpdatedServices(context.Background(), added)
-		}
+		_, _, err := d.plugins.AddFromWithHook(v2, plugin.CatalogSource, d.pluginAddHooks(context.Background()))
 		updDone <- err
 	}()
 	<-eng.stopEntered

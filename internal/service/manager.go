@@ -169,9 +169,10 @@ type startOp struct {
 	cancel       context.CancelFunc
 
 	// Written before closing done:
-	id   string
-	addr string
-	err  error
+	id       string
+	addr     string
+	err      error
+	finished time.Time
 }
 
 // managed is one Service the Manager serves.
@@ -203,6 +204,7 @@ type managed struct {
 	state           string
 	containerActive bool              // true while container is running or initializing (even if waitReady timed out/cancelled)
 	ambiguousStart  bool              // true after an accepted Start was interrupted/timed out so cleanup never skips stopping
+	unsettledUntil  time.Time         // until when a start the engine never confirmed may still take effect, see startSettleTimeout
 	specStale       bool              // true when an adopted container failed SpecMatches and awaits recreation
 	startOp         *startOp          // non-nil while an Engine.Start call is in flight or awaiting collection
 	containerID     string            // verified container ID when reported by container.VerifiedEngine
@@ -240,6 +242,15 @@ func (s *managed) unlockLifecycle() {
 // prepareInspectTimeout bounds background container adoption inspection so a
 // stalled container engine cannot hold s.lifecycle indefinitely.
 const prepareInspectTimeout = 5 * time.Second
+
+// startSettleTimeout is how long after the engine failed to confirm a start
+// (container.ErrStartUnconfirmed) the container may still appear. Until then,
+// stopping the Service watches for it rather than trusting that a container
+// that isn't running stays that way.
+const startSettleTimeout = 5 * time.Second
+
+// startSettleInterval is how often the engine is asked meanwhile.
+const startSettleInterval = 50 * time.Millisecond
 
 // forwardVerifyTTL is how long a running Service's cached published port
 // addresses are reused without re-inspecting the container via the engine API.
@@ -808,16 +819,6 @@ func (m *Manager) List() []Status {
 	return out
 }
 
-// IsActive reports whether the served Service called name currently has a
-// running, initializing, or ambiguously starting container tracked by Barn.
-func (m *Manager) IsActive(name string) bool {
-	s, ok := m.lookup(name)
-	if !ok {
-		return false
-	}
-	return s.isActive()
-}
-
 // Close stops listening, closes every connection and stops every Service
 // that is running, initializing, or pending stop after an earlier failed Unserve.
 func (m *Manager) Close(ctx context.Context) {
@@ -852,6 +853,34 @@ func (s *managed) isActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.state == Running || s.containerActive || s.ambiguousStart || s.startOp != nil
+}
+
+// startAmbiguous reports whether a container may be running, or start later,
+// though starting it failed with err.
+func startAmbiguous(err error) bool {
+	return errors.Is(err, container.ErrStartUnconfirmed) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// collectStartLocked records what became of op, which is done. The caller
+// holds s.lifecycle.
+func (s *managed) collectStartLocked(op *startOp) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.startOp == op {
+		s.startOp = nil
+	}
+	if op.id != "" {
+		s.containerID = op.id
+	}
+	switch {
+	case op.err == nil:
+		s.ambiguousStart, s.unsettledUntil = false, time.Time{}
+	case startAmbiguous(op.err):
+		s.ambiguousStart = true
+		if errors.Is(op.err, container.ErrStartUnconfirmed) {
+			s.unsettledUntil = op.finished.Add(startSettleTimeout)
+		}
+	}
 }
 
 func (s *managed) currentContainerID() string {
@@ -1213,6 +1242,14 @@ func (s *managed) launchStartLocked(spec container.Spec, reservations []*portRes
 		direct:       direct,
 		cancel:       startCancel,
 	}
+	s.mu.Lock()
+	if s.unserved {
+		s.mu.Unlock()
+		s.m.mu.RUnlock()
+		startCancel()
+		return nil, fmt.Errorf("Service %s is no longer served", s.Name())
+	}
+	s.mu.Unlock()
 	s.replaceReservationsLocked(s.reservedPorts, reservations)
 	s.mu.Lock()
 	s.startOp = op
@@ -1228,7 +1265,7 @@ func (s *managed) launchStartLocked(spec container.Spec, reservations []*portRes
 		defer s.m.startWG.Done()
 		id, addr, err := s.startContainer(startCtx, spec)
 		startCancel()
-		op.id, op.addr, op.err = id, addr, err
+		op.id, op.addr, op.err, op.finished = id, addr, err, time.Now()
 		close(op.done)
 		if s.m.ctx.Err() != nil {
 			return
@@ -1248,20 +1285,16 @@ func (s *managed) reconcileDetachedStart(op *startOp) {
 		s.mu.Unlock()
 		return
 	}
-	s.startOp = nil
 	unserved := s.unserved
 	svc := s.Service
 	s.mu.Unlock()
+	s.collectStartLocked(op)
 	if s.m.ctx.Err() != nil {
 		return
 	}
 	if op.err == nil {
 		s.mu.Lock()
 		s.containerActive = true
-		s.ambiguousStart = false
-		if op.id != "" {
-			s.containerID = op.id
-		}
 		s.direct = op.direct
 		s.mu.Unlock()
 		if op.direct && !unserved {
@@ -1270,7 +1303,7 @@ func (s *managed) reconcileDetachedStart(op *startOp) {
 		}
 		return
 	}
-	ambiguous := errors.Is(op.err, context.DeadlineExceeded) || errors.Is(op.err, context.Canceled)
+	ambiguous := startAmbiguous(op.err)
 	reconcileCtx, reconcileCancel := context.WithTimeout(s.m.ctx, 5*time.Second)
 	recID, recAddr, stillRunning, rerr := s.inspectContainer(reconcileCtx, op.spec.Name, op.spec.Port)
 	reconcileCancel()
@@ -1281,9 +1314,6 @@ func (s *managed) reconcileDetachedStart(op *startOp) {
 		}
 		s.mu.Lock()
 		s.containerActive = true
-		if ambiguous {
-			s.ambiguousStart = true
-		}
 		if rerr == nil && stillRunning && recID != "" {
 			s.containerID = recID
 		}
@@ -1297,7 +1327,7 @@ func (s *managed) reconcileDetachedStart(op *startOp) {
 	}
 	s.mu.Lock()
 	s.containerActive = false
-	s.ambiguousStart = false
+	s.ambiguousStart = s.unsettledLocked()
 	s.containerID = ""
 	s.direct = false
 	s.mu.Unlock()
@@ -1393,20 +1423,16 @@ func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error)
 
 	waitCtx, cancel := context.WithTimeout(ctx, s.m.opts.StartTimeout)
 	defer cancel()
+	// Stop waiting when the Manager closes, whoever is waiting: Close needs
+	// s.lifecycle to stop the container.
+	defer context.AfterFunc(s.m.ctx, cancel)()
 
 	// If an earlier Start is still in flight under Manager's context, join it
 	// rather than starting a competing Engine.Start or dropping its reservations.
 	if inFlight != nil {
 		select {
 		case <-inFlight.done:
-			s.mu.Lock()
-			if s.startOp == inFlight {
-				s.startOp = nil
-			}
-			if inFlight.id != "" {
-				s.containerID = inFlight.id
-			}
-			s.mu.Unlock()
+			s.collectStartLocked(inFlight)
 			if inFlight.err == nil && inFlight.addr != "" {
 				useHostNet, herr := s.m.hostNetwork(waitCtx, svc)
 				if herr == nil {
@@ -1498,18 +1524,9 @@ func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error)
 					startedThisAttempt = true
 					select {
 					case <-op.done:
-						s.mu.Lock()
-						if s.startOp == op {
-							s.startOp = nil
-						}
-						if op.id != "" {
-							s.containerID = op.id
-						}
-						s.mu.Unlock()
+						s.collectStartLocked(op)
 						startID, addr, err = op.id, op.addr, op.err
-						if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-							ambiguousStart = true
-						}
+						ambiguousStart = startAmbiguous(err)
 					case <-waitCtx.Done():
 						// Caller gave up while Engine.Start is still running
 						// under Manager's context: detach without cancelling op
@@ -1607,7 +1624,7 @@ func (s *managed) ensureLocked(ctx context.Context, verify bool) (string, error)
 		if ambiguousStart {
 			s.ambiguousStart = true
 		} else if !containerRunningAfterFail {
-			s.ambiguousStart = false
+			s.ambiguousStart = s.unsettledLocked() // by an earlier start
 		}
 		s.direct = activeDirect && containerRunningAfterFail
 		if !containerRunningAfterFail {
@@ -2090,6 +2107,7 @@ func (s *managed) startDirectWatchLocked() {
 									s.containerID = id
 								}
 								s.state, s.addr, s.ports, s.portVerified, s.err = Running, pub, ports, verified, ""
+								s.ambiguousStart, s.unsettledUntil = false, time.Time{}
 								s.activity.SetTimeout(s.m.idleTimeout())
 								s.activity.Touch()
 								s.mu.Unlock()
@@ -2202,12 +2220,62 @@ func (s *managed) goIdle() {
 	}
 }
 
+// ErrNotActive is what stopping a Service fails with, along with why, if the
+// container engine is unavailable but Barn had no container of the Service
+// running or starting: there was nothing to stop, as far as Barn knows.
+var ErrNotActive = errors.New("Service wasn't active")
+
+// notActiveError adds ErrNotActive to an error without changing its message.
+type notActiveError struct{ error }
+
+func (e notActiveError) Unwrap() []error { return []error{ErrNotActive, e.error} }
+
 // stop stops the container, if it is running or starting, and leaves the
 // Service in state.
 func (s *managed) stop(ctx context.Context, state string) error {
 	s.lockLifecycle()
 	defer s.unlockLifecycle()
-	return s.stopLocked(ctx, state)
+	// Checked holding s.lifecycle: a start that held it until now made the
+	// Service active.
+	active := s.isActive()
+	err := s.stopLocked(ctx, state)
+	if err != nil && !active && errors.Is(err, container.ErrUnavailable) {
+		return notActiveError{err}
+	}
+	return err
+}
+
+// unsettledLocked reports whether a start the engine never confirmed may
+// still take effect. The caller holds s.mu.
+func (s *managed) unsettledLocked() bool {
+	return time.Now().Before(s.unsettledUntil)
+}
+
+// settleStartLocked waits for a start the engine never confirmed to take
+// effect, and stops the container if it does. It reports false if ctx ends
+// first, or the engine can't tell. The caller holds s.lifecycle, and has
+// stopped the container once already.
+func (s *managed) settleStartLocked(ctx, stopCtx context.Context, name, containerID string, port int) (bool, error) {
+	var lastErr error
+	for {
+		s.mu.Lock()
+		left := time.Until(s.unsettledUntil)
+		s.mu.Unlock()
+		if left <= 0 {
+			return lastErr == nil, lastErr
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(min(left, startSettleInterval)):
+		}
+		var running bool
+		_, _, running, lastErr = s.inspectContainer(stopCtx, name, port)
+		if lastErr == nil && running {
+			err := s.stopContainer(stopCtx, name, containerID)
+			return err == nil, err
+		}
+	}
 }
 
 // stopLocked is stop for a caller holding s.lifecycle.
@@ -2219,7 +2287,6 @@ func (s *managed) stopLocked(ctx context.Context, state string) error {
 	s.mu.Lock()
 	op := s.startOp
 	s.mu.Unlock()
-	interruptedStart := false
 	if op != nil {
 		waitCtx := ctx
 		var waitCancel context.CancelFunc
@@ -2229,32 +2296,22 @@ func (s *managed) stopLocked(ctx context.Context, state string) error {
 		select {
 		case <-op.done:
 		case <-waitCtx.Done():
-			interruptedStart = true
 			op.cancel()
 			<-op.done
 		}
 		if waitCancel != nil {
 			waitCancel()
 		}
-		s.mu.Lock()
-		if s.startOp == op {
-			s.startOp = nil
-		}
-		if op.id != "" {
-			s.containerID = op.id
-		}
-		if interruptedStart || errors.Is(op.err, context.Canceled) || errors.Is(op.err, context.DeadlineExceeded) {
-			s.ambiguousStart = true
-		}
-		s.mu.Unlock()
+		s.collectStartLocked(op)
 	}
 
 	s.mu.Lock()
 	wasUp := s.state == Running
 	wasDirect := s.direct
 	unserved := s.unserved
-	specName := s.spec.Name
+	specName, specPort := s.spec.Name, s.spec.Port
 	containerID := s.containerID
+	unsettled := s.unsettledLocked()
 	s.mu.Unlock()
 	if !wasUp && state == Idle {
 		return nil
@@ -2265,21 +2322,46 @@ func (s *managed) stopLocked(ctx context.Context, state string) error {
 	}
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), container.StopTimeout+20*time.Second)
 	defer cancel()
+	if unsettled {
+		if _, _, running, err := s.inspectContainer(stopCtx, specName, specPort); err == nil && running {
+			unsettled = false // the start took effect: stopping it now is final
+		}
+	}
 	if err := s.stopContainer(stopCtx, specName, containerID); err != nil {
 		// Keep monitoring and current state intact when Stop fails so a
-		// running direct container does not lose its liveness watchdog.
+		// running direct container does not lose its liveness watchdog. A
+		// start that was in flight had none yet: it also restores the
+		// wake-up listener if the container never ran.
+		if wasDirect && !unserved && s.watchCancel == nil {
+			s.startCompanionListeners()
+			s.startDirectWatchLocked()
+		}
 		return fmt.Errorf("stopping Service %s: %w", s.Name(), err)
 	}
-	if interruptedStart && s.m.ctx.Err() == nil {
-		// Start was cancelled mid-flight while the engine may still finish
-		// starting asynchronously: retain active/ambiguous tracking and port
-		// reservations so Manager.Close still stops any late-starting container.
-		return fmt.Errorf("stopping Service %s while start was still in flight: %w", s.Name(), context.DeadlineExceeded)
+	if unsettled {
+		settleCtx := ctx
+		if s.m.ctx.Err() != nil {
+			settleCtx = stopCtx // the last chance to stop it
+		}
+		if settled, err := s.settleStartLocked(settleCtx, stopCtx, specName, containerID, specPort); !settled {
+			// It isn't running, but may still start: keep its port
+			// reservations and keep tracking it, so the next stop or
+			// Manager.Close settles it, but accept connections meanwhile.
+			s.stopDirectWatchLocked()
+			s.mu.Lock()
+			s.state, s.containerActive, s.ambiguousStart, s.addr, s.ports, s.portVerified, s.direct = state, false, true, "", nil, nil, false
+			s.mu.Unlock()
+			if wasDirect && !unserved {
+				s.startListeners(false, false)
+			}
+			return fmt.Errorf("stopping Service %s while its start was still in flight: %w", s.Name(), err)
+		}
 	}
 	s.stopDirectWatchLocked()
 	s.releaseReservedPortsLocked()
 	s.mu.Lock()
 	s.state, s.containerActive, s.ambiguousStart, s.specStale, s.containerID, s.addr, s.ports, s.portVerified, s.direct = state, false, false, false, "", "", nil, nil, false
+	s.unsettledUntil = time.Time{}
 	s.mu.Unlock()
 	if wasDirect && !unserved && s.m.ctx.Err() == nil {
 		s.startListeners(false, false)

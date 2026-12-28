@@ -8,14 +8,16 @@ import (
 	"strings"
 
 	"github.com/getbarn/barn/internal/api"
-	"github.com/getbarn/barn/internal/container"
 	"github.com/getbarn/barn/internal/engine"
 	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // removePlugin removes the installed Plugin called name, unless a Linked
 // Project uses it (spec #48): removing it would break the Project.
 func (d *Daemon) removePlugin(ctx context.Context, name string) (api.RemovePluginResponse, error) {
+	d.pluginChangeMu.Lock()
+	defer d.pluginChangeMu.Unlock()
 	p, ok := d.plugins.Plugin(name)
 	if !ok {
 		return api.RemovePluginResponse{}, &api.Error{Code: api.CodeUnknownPlugin,
@@ -32,7 +34,9 @@ func (d *Daemon) removePlugin(ctx context.Context, name string) (api.RemovePlugi
 	if err := d.stopEnginesForRemoval(ctx, p); err != nil {
 		return api.RemovePluginResponse{}, err
 	}
+	d.servicePluginMu.Lock()
 	p, err := d.plugins.Remove(name)
+	d.servicePluginMu.Unlock()
 	if err != nil {
 		return api.RemovePluginResponse{}, err
 	}
@@ -50,9 +54,8 @@ func (d *Daemon) stopEnginesForRemoval(ctx context.Context, p plugin.Plugin) err
 			continue
 		}
 		if _, served := d.services.Status(rs.Name()); served {
-			active := d.services.IsActive(rs.Name())
 			if err := d.services.Down(ctx, rs.Name()); err != nil {
-				if !active && errors.Is(err, container.ErrUnavailable) {
+				if errors.Is(err, service.ErrNotActive) {
 					continue
 				}
 				return fmt.Errorf("stopping Service %s before removing Plugin %s: %w", rs.Name(), p.Name, err)
@@ -75,9 +78,8 @@ func (d *Daemon) unserveEngines(ctx context.Context, p plugin.Plugin) ([]api.Kep
 			continue
 		}
 		if _, served := d.services.Status(rs.Name()); served {
-			wasActive := d.services.IsActive(rs.Name())
 			if err := d.services.Unserve(ctx, rs.Name()); err != nil {
-				if !wasActive && errors.Is(err, container.ErrUnavailable) {
+				if errors.Is(err, service.ErrNotActive) {
 					d.log.Warn("container engine unavailable while unserving inactive Service of removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
 				} else {
 					d.log.Error("stopping the Service of a removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
