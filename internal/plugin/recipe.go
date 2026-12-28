@@ -25,11 +25,14 @@ type pluginRecipe struct {
 	decl   RecipeDecl
 	// engines are the Engines its layer's Services may name.
 	engines engine.Known
+	// reads, if non-nil, collects file dependencies observed during Defaults.
+	reads map[string]fileState
 }
 
 // recipeResponse is a module's answer to a Recipe call (see
 // sdk.RecipeResult).
 type recipeResponse struct {
+	Error string `json:"error"`
 	// Layer is keyed like barn.toml.
 	Layer                json.RawMessage `json:"layer"`
 	TestDatabase         bool            `json:"test_database"`
@@ -38,6 +41,8 @@ type recipeResponse struct {
 	ExportEnv            bool            `json:"export_env"`
 	Warnings             []string        `json:"warnings"`
 }
+
+func (r *recipeResponse) responseErr() string { return r.Error }
 
 // testEnv is the env file a Recipe says its Project's tests read (see
 // sdk.TestEnv).
@@ -56,7 +61,7 @@ func (r pluginRecipe) source() string {
 
 func (r pluginRecipe) Defaults(dir string) (recipe.Result, error) {
 	var res recipeResponse
-	if err := r.host.call(r.plugin, r.source(), request{Call: callRecipe, Name: r.decl.Name}, dir, &res); err != nil {
+	if err := r.host.callTracked(r.plugin, r.source(), request{Call: callRecipe, Name: r.decl.Name}, dir, &res, r.reads); err != nil {
 		return recipe.Result{}, err
 	}
 	l, err := parseLayer(r.source(), res.Layer, r.engines)

@@ -55,12 +55,7 @@ func (d *Daemon) servedPrimaryDomain(s *served) (string, bool) {
 // servedProject is the Project of the served Worktree s; false once it is
 // no longer linked.
 func (d *Daemon) servedProject(s *served) (registry.Project, bool) {
-	for _, p := range d.registry.Projects() {
-		if p.Name == s.project {
-			return p, true
-		}
-	}
-	return registry.Project{}, false
+	return d.registry.ProjectAt(s.projectPath)
 }
 
 // changeAliases makes change, a change to the Aliases of the Project's
@@ -85,26 +80,6 @@ func (d *Daemon) changeAliases(p registry.Project, w worktreeRef, change func() 
 		d.primaryDomainChanged(p, w, before)
 	}
 	return before != after, nil
-}
-
-// aliasTarget is the Domain of the Worktree that host is an Alias of.
-func (d *Daemon) aliasTarget(host string) (string, bool) {
-	name, rest, ok := strings.Cut(host, ".")
-	if !ok {
-		return "", false
-	}
-	for _, p := range d.registry.Projects() {
-		if d.domainOf(p) != rest {
-			continue
-		}
-		for _, a := range d.registry.Aliases(p.Path) {
-			if a.Name == name {
-				domain := d.namedWorktreeDomain(p, a.Worktree)
-				return domain, domain != ""
-			}
-		}
-	}
-	return "", false
 }
 
 // reservedLabels are the names a linked Worktree's label or an Alias must

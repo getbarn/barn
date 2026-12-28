@@ -53,11 +53,27 @@ func (d *Daemon) updateHandAdded(ctx context.Context, name string, req api.Updat
 	if req.Digest == "" {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeBadRequest, Message: "digest must be the digest of the preview the developer confirmed"}
 	}
+	if !req.AckHostNetwork {
+		oldHostNet := map[string]bool{}
+		for _, e := range was.Engines {
+			if e.HostNetwork {
+				oldHostNet[e.Name] = true
+			}
+		}
+		for _, e := range p.Engines {
+			if e.HostNetwork && !oldHostNet[e.Name] {
+				return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeBadRequest,
+					Message: fmt.Sprintf("updating Plugin %s grants host networking to Engine %s, which your barn CLI did not confirm; upgrade the barn CLI and run `barn plugin update %s` again", name, e.Name, name)}
+			}
+		}
+	}
 	var generated []api.OutOfDateFile
 	if len(was.Generators) > 0 {
 		generated = d.generatedFiles(name)
 	}
-	p, _, err = d.plugins.AddPreviewed(src, source, was.Global, req.Digest) // a machine-wide Plugin stays machine-wide
+	p, _, err = d.replacePlugin(ctx, func(hooks plugin.AddHooks) (plugin.Plugin, *plugin.Plugin, error) {
+		return d.plugins.AddPreviewedWithHook(src, source, was.Global, req.Digest, hooks) // a machine-wide Plugin stays machine-wide
+	})
 	if errors.Is(err, plugin.ErrChanged) {
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeSourceChanged,
 			Message: fmt.Sprintf("%s changed since it was shown, so Plugin %s wasn't updated; run `barn plugin update %s` again to see what it has now", source, name, name)}
@@ -66,7 +82,6 @@ func (d *Daemon) updateHandAdded(ctx context.Context, name string, req api.Updat
 		return api.UpdateHandAddedResponse{}, &api.Error{Code: api.CodeInvalidPlugin, Message: err.Error()}
 	}
 	d.log.Info("Plugin updated", "plugin", p.Name, "from", was.Version, "to", p.Version, "source", p.Source, "sha256", p.SHA256)
-	d.updateServices(ctx, p)
 	res.Plugin = apiPlugin(p)
 	res.OutOfDate = d.outOfDate(name, generated)
 	return res, nil

@@ -118,14 +118,15 @@ func TestLinkingFetchesThePluginsLatestReleaseForThisBarnsPluginAPI(t *testing.T
 	cat.Publish(kvRelease(t, "1.2.0", 1))
 	cat.Publish(kvRelease(t, "1.10.0", 1))
 	cat.Publish(kvRelease(t, "2.0.0", 2))
+	cat.Publish(kvRelease(t, "3.0.0", 3))
 	cat.Publish(kvRelease(t, "1.9.0", 1))
 	d := catalogDaemon(t, cat)
 	repo := serviceProject(t, "kv-latest", `kv = "1"`, "")
 
 	out := d.MustRunCLI(repo.Dir, "link", "--yes").Stdout
 
-	assertContains(t, out, "Fetched Plugin kv 1.10.0 from the Catalog")
-	assertLineWith(t, d.MustRunCLI(d.Home, "plugin", "list").Stdout, "kv", "1.10.0", "Catalog")
+	assertContains(t, out, "Fetched Plugin kv 2.0.0 from the Catalog")
+	assertLineWith(t, d.MustRunCLI(d.Home, "plugin", "list").Stdout, "kv", "2.0.0", "Catalog")
 }
 
 func TestACatalogNotSignedWithBarnsKeyIsRefusedAndNothingIsFetchedFromIt(t *testing.T) {

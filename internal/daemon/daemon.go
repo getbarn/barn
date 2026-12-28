@@ -24,6 +24,7 @@ import (
 	"github.com/getbarn/barn/internal/catalog"
 	"github.com/getbarn/barn/internal/clock"
 	"github.com/getbarn/barn/internal/container"
+	"github.com/getbarn/barn/internal/engine"
 	"github.com/getbarn/barn/internal/github"
 	"github.com/getbarn/barn/internal/paths"
 	"github.com/getbarn/barn/internal/platform"
@@ -132,7 +133,7 @@ type Daemon struct {
 	proxy      *proxy.Proxy
 	redirect   *proxy.Redirect // nil if HTTPAddr couldn't be bound
 	caPage     http.Handler    // see capage.go
-	servedMu   sync.Mutex
+	servedMu   sync.RWMutex
 	served     map[string]*served // Worktree directory → what is served there
 	// servedHosts indexes served by host, the Domain without the Root
 	// Domain, which a new Root Domain doesn't change. Guarded by servedMu.
@@ -153,6 +154,17 @@ type Daemon struct {
 
 	watcher *watcher.Watcher
 	syncMu  sync.Mutex // serialises Worktree syncs
+	// pluginChangeMu serialises installing, updating and removing Plugins,
+	// each with what it does to their Engines' Services. It is taken after
+	// catalogMu, if both are.
+	pluginChangeMu sync.Mutex
+	// servicePluginMu serialises serving a Service with its Engine's manifest
+	// (lookupEngine, then Serve) against installing or removing the Engine's
+	// Plugin, so no Service keeps the manifest of a Plugin that is gone.
+	servicePluginMu sync.RWMutex
+	// incomingEngines are the manifests a Plugin update under way is about to
+	// install. Guarded by servicePluginMu.
+	incomingEngines []*engine.Manifest
 
 	preparer *prepare.Preparer // Preparing Worktrees, see prepare.go
 	plugins  *plugin.Host      // installed Plugins, see plugins.go
@@ -209,6 +221,10 @@ type Daemon struct {
 	// merges is the last merge status read for each Project and Worktree,
 	// see merge.go.
 	merges mergeCache
+
+	// events broadcasts live Dashboard snapshots across all SSE clients so
+	// multiple tabs share a single poll loop (see events.go).
+	events eventHub
 
 	// closing is closed (under syncMu) when Shutdown begins. It ends
 	// streaming responses, and Worktree syncs that start afterwards don't
@@ -307,6 +323,7 @@ func Start(cfg Config) (*Daemon, error) {
 		Hosts:       cfg.ServiceHosts,
 		Prefix:      cfg.ContainerPrefix,
 		IdleTimeout: d.serviceIdleTimeout,
+		Proxy:       d.serviceProxy,
 		PortHolders: d.portHolders,
 		OnStarted:   func(st service.Status) { d.serviceEvent(plugin.EventServiceStarted, st) },
 		OnStopped:   func(st service.Status) { d.serviceEvent(plugin.EventServiceStopped, st) },
@@ -420,6 +437,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	if derr := d.dashboard.Shutdown(ctx); err == nil {
 		err = derr
 	}
+	d.events.stopAndWait(ctx)
 	os.Remove(d.dashboardSocket())
 	d.watcher.Close()
 	d.stopListening()

@@ -195,10 +195,9 @@ func (f *catalogFetch) fetch(name string) {
 // installs it, replacing the installed version, if any.
 func (d *Daemon) installRelease(ctx context.Context, name string, r catalog.Release) (plugin.Plugin, error) {
 	return d.withRelease(ctx, name, r, func(dir string) (plugin.Plugin, error) {
-		p, replaced, err := d.plugins.AddFrom(dir, plugin.CatalogSource)
-		if err == nil && replaced != nil {
-			d.updateServices(ctx, p)
-		}
+		p, _, err := d.replacePlugin(ctx, func(hooks plugin.AddHooks) (plugin.Plugin, *plugin.Plugin, error) {
+			return d.plugins.AddFromWithHook(dir, plugin.CatalogSource, hooks)
+		})
 		return p, err
 	})
 }
@@ -223,8 +222,9 @@ func (d *Daemon) withRelease(ctx context.Context, name string, r catalog.Release
 	if err != nil {
 		return plugin.Plugin{}, err
 	}
-	if m.Name != name || m.Version != r.Version {
-		return plugin.Plugin{}, fmt.Errorf("the release is Plugin %s %s, but the Catalog lists it as %s %s", m.Name, m.Version, name, r.Version)
+	if m.Name != name || m.Version != r.Version || m.APIVersion != r.APIVersion {
+		return plugin.Plugin{}, fmt.Errorf("the release is Plugin %s %s (API %d), but the Catalog lists it as %s %s (API %d)",
+			m.Name, m.Version, m.APIVersion, name, r.Version, r.APIVersion)
 	}
 	return use(tmp)
 }

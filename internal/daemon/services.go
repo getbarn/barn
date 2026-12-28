@@ -24,30 +24,37 @@ import (
 // serveRecordedServices serves the Services the Registry has ports for.
 func (d *Daemon) serveRecordedServices() {
 	for _, rs := range d.registry.Services() {
-		e, ok := d.plugins.Engines().Lookup(rs.Engine)
+		d.servicePluginMu.RLock()
+		e, ok := d.lookupEngine(rs.Engine)
+		if ok {
+			d.services.Serve(service.Service{Engine: e, Version: rs.Version, Port: rs.Port})
+		}
+		d.servicePluginMu.RUnlock()
 		if !ok {
 			// Its Engine's Plugin was removed: its data is kept for
 			// when the Plugin is added again.
 			d.log.Info("not serving a Service whose Engine isn't installed", "service", rs.Name())
-			continue
 		}
-		d.services.Serve(service.Service{Engine: e, Version: rs.Version, Port: rs.Port})
 	}
 }
 
 // serveServices records and serves the Services in services.
 func (d *Daemon) serveServices(services []recipe.Service) {
 	for _, s := range services {
-		e, ok := d.plugins.Engines().Lookup(s.Engine)
+		d.servicePluginMu.RLock()
+		e, ok := d.lookupEngine(s.Engine)
 		if !ok {
+			d.servicePluginMu.RUnlock()
 			continue // config rejects unknown engines
 		}
 		rs, err := d.registry.AddService(s, e.Ports(s.Version))
 		if err != nil {
+			d.servicePluginMu.RUnlock()
 			d.log.Error("recording Service", "service", s.Name(), "err", err)
 			continue
 		}
 		d.services.Serve(service.Service{Engine: e, Version: rs.Version, Port: rs.Port})
+		d.servicePluginMu.RUnlock()
 	}
 }
 
@@ -144,6 +151,20 @@ func (d *Daemon) serviceIdleTimeout() time.Duration {
 	return ptrValue(global.ServiceIdleTimeout)
 }
 
+// serviceProxy is service_proxy from the global config, read whenever a
+// Service starts; true (the default) if unset or unreadable.
+func (d *Daemon) serviceProxy() bool {
+	global, err := config.LoadGlobal(d.cfg.Paths.GlobalConfig())
+	if err != nil {
+		d.log.Error("reading the global config", "err", err)
+		return true
+	}
+	if global.ServiceProxy == nil {
+		return true
+	}
+	return *global.ServiceProxy
+}
+
 // apiService is the API view of a Service.
 func apiService(st service.Status) api.Service {
 	return api.Service{
@@ -215,19 +236,38 @@ func (d *Daemon) controlServices(ctx context.Context, action string, req api.Ser
 	if err != nil {
 		return api.ServiceList{}, err
 	}
-	list := api.ServiceList{Services: []api.Service{}}
-	var failed []string
-	for _, name := range names {
-		if action == "up" {
-			err = d.services.Up(ctx, name)
-		} else {
-			err = d.services.Down(ctx, name)
+	statuses := make([]api.Service, len(names))
+	hasStatus := make([]bool, len(names))
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			if action == "up" {
+				errs[i] = d.services.Up(ctx, name)
+			} else {
+				errs[i] = d.services.Down(ctx, name)
+			}
+			st, ok := d.services.Status(name)
+			if ok && st.Engine != nil {
+				statuses[i] = apiService(st)
+				hasStatus[i] = true
+			} else if errs[i] == nil {
+				errs[i] = fmt.Errorf("Service %s is no longer served", name)
+			}
+		})
+	}
+	wg.Wait()
+	list := api.ServiceList{Services: make([]api.Service, 0, len(names))}
+	for i, ok := range hasStatus {
+		if ok {
+			list.Services = append(list.Services, statuses[i])
 		}
+	}
+	var failed []string
+	for _, err := range errs {
 		if err != nil {
 			failed = append(failed, err.Error())
 		}
-		st, _ := d.services.Status(name)
-		list.Services = append(list.Services, apiService(st))
 	}
 	if len(failed) > 0 {
 		return list, &api.Error{Code: api.CodeServiceFailed, Message: strings.Join(failed, "; ")}

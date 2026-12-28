@@ -61,7 +61,21 @@ func (d *Daemon) addPlugin(ctx context.Context, req api.AddPluginRequest) (api.A
 	if req.Digest == "" {
 		return api.AddPluginResponse{}, &api.Error{Code: api.CodeBadRequest, Message: "digest must be the digest of the preview the developer confirmed"}
 	}
-	p, old, err := d.plugins.AddPreviewed(src, source, req.Global, req.Digest)
+	if !req.AckHostNetwork {
+		inspected, err := d.plugins.Inspect(src)
+		if err != nil {
+			return api.AddPluginResponse{}, &api.Error{Code: api.CodeInvalidPlugin, Message: err.Error()}
+		}
+		for _, e := range inspected.Engines {
+			if e.HostNetwork {
+				return api.AddPluginResponse{}, &api.Error{Code: api.CodeBadRequest,
+					Message: fmt.Sprintf("Plugin %s requests host networking for Engine %s, which your barn CLI did not confirm; upgrade the barn CLI and run `barn plugin add %s` again", inspected.Name, e.Name, source)}
+			}
+		}
+	}
+	p, old, err := d.replacePlugin(ctx, func(hooks plugin.AddHooks) (plugin.Plugin, *plugin.Plugin, error) {
+		return d.plugins.AddPreviewedWithHook(src, source, req.Global, req.Digest, hooks)
+	})
 	if errors.Is(err, plugin.ErrChanged) {
 		return api.AddPluginResponse{}, &api.Error{Code: api.CodeSourceChanged,
 			Message: fmt.Sprintf("%s changed since it was shown, so nothing was added; run `barn plugin add %s` again to see what it has now", source, source)}
@@ -74,7 +88,6 @@ func (d *Daemon) addPlugin(ctx context.Context, req api.AddPluginRequest) (api.A
 	if old != nil {
 		o := apiPlugin(*old)
 		res.Replaces = &o
-		d.updateServices(ctx, p)
 	}
 	return res, nil
 }
@@ -96,7 +109,7 @@ func apiPlugin(p plugin.Plugin) api.Plugin {
 		if image == "" { // it maps its versions to images: show the default one's
 			image, _ = e.ImageRef(e.DefaultVersion)
 		}
-		ap.Engines = append(ap.Engines, api.PluginEngine{Name: e.Name, Image: image, Port: e.Port})
+		ap.Engines = append(ap.Engines, api.PluginEngine{Name: e.Name, Image: image, Port: e.Port, HostNetwork: e.HostNetwork})
 	}
 	for _, g := range p.Generators {
 		ap.Generators = append(ap.Generators, g.Name)

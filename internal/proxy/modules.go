@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
@@ -95,7 +97,73 @@ func (h *routeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 		return nil
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, addr)
-	return next.ServeHTTP(w, r)
+	err = next.ServeHTTP(w, r)
+	if err != nil {
+		if inv, ok := h.router.(UpstreamInvalidator); ok {
+			switch {
+			case isDialRefused(err):
+				// A cached-ready Process may have temporarily closed its port to
+				// reload (e.g. nodemon, artisan serve, Vite config reload) or
+				// restarted on a new port: invalidate readiness, wait for it to
+				// accept connections again, and retry before returning 502.
+				inv.InvalidateUpstream(domain, addr)
+				retryAddr, uerr := h.router.Upstream(r.Context(), domain, !isNavigation(r))
+				if uerr != nil {
+					return h.writeUpstreamError(w, domain, uerr)
+				}
+				caddyhttp.SetVar(r.Context(), upstreamVar, retryAddr)
+				return next.ServeHTTP(w, r)
+			case (r.Method == http.MethodGet || r.Method == http.MethodHead) && isUpstreamReset(err):
+				// If Barn just restarted the Process onto a new port while an
+				// idempotent GET/HEAD was hitting the old port's SIGTERM, retry
+				// once ONLY when Upstream now points to a different port.
+				retryAddr, uerr := h.router.Upstream(r.Context(), domain, !isNavigation(r))
+				if uerr == nil && retryAddr != addr {
+					caddyhttp.SetVar(r.Context(), upstreamVar, retryAddr)
+					return next.ServeHTTP(w, r)
+				}
+			}
+		}
+	}
+	return err
+}
+
+func (h *routeHandler) writeUpstreamError(w http.ResponseWriter, domain string, err error) error {
+	if se, ok := errors.AsType[*StartError](err); ok {
+		writeStartErrorPage(w, domain, se)
+		return nil
+	}
+	if se, ok := errors.AsType[*PreparationError](err); ok {
+		writePreparationErrorPage(w, domain, se)
+		return nil
+	}
+	switch {
+	case errors.Is(err, ErrPreparing):
+		writePreparingPage(w, domain)
+		return nil
+	case errors.Is(err, ErrUnknownDomain):
+		writePage(w, http.StatusNotFound, "Nothing is served here",
+			fmt.Sprintf("Barn doesn't serve anything at <code>%s</code>.", html.EscapeString(domain)),
+			"Run <code>barn status</code> to see the Linked Projects and their Domains.")
+		return nil
+	default:
+		writePage(w, http.StatusBadGateway, "Can't reach this Domain's Process",
+			fmt.Sprintf("Barn couldn't forward the request for <code>%s</code>:", html.EscapeString(domain)),
+			"<pre>"+html.EscapeString(err.Error())+"</pre>")
+		return nil
+	}
+}
+
+func isDialRefused(err error) bool {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
+func isUpstreamReset(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
 }
 
 // serveStatic serves the file under dir that r asks for, if r is a GET or

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,11 +10,14 @@ import (
 	"github.com/getbarn/barn/internal/api"
 	"github.com/getbarn/barn/internal/engine"
 	"github.com/getbarn/barn/internal/plugin"
+	"github.com/getbarn/barn/internal/service"
 )
 
 // removePlugin removes the installed Plugin called name, unless a Linked
 // Project uses it (spec #48): removing it would break the Project.
 func (d *Daemon) removePlugin(ctx context.Context, name string) (api.RemovePluginResponse, error) {
+	d.pluginChangeMu.Lock()
+	defer d.pluginChangeMu.Unlock()
 	p, ok := d.plugins.Plugin(name)
 	if !ok {
 		return api.RemovePluginResponse{}, &api.Error{Code: api.CodeUnknownPlugin,
@@ -24,12 +28,41 @@ func (d *Daemon) removePlugin(ctx context.Context, name string) (api.RemovePlugi
 			Message: fmt.Sprintf("Plugin %s is used by these Linked Projects, so it wasn't removed:\n  %s\nUnlink them, or change their config so they stop using it, then remove it again",
 				p.Name, strings.Join(users, "\n  "))}
 	}
+	// Stop every served Service of p's Engines BEFORE removing the Plugin from
+	// disk so a failed container stop leaves the Plugin and its Services
+	// intact instead of losing lifecycle consistency.
+	if err := d.stopEnginesForRemoval(ctx, p); err != nil {
+		return api.RemovePluginResponse{}, err
+	}
+	d.servicePluginMu.Lock()
 	p, err := d.plugins.Remove(name)
+	d.servicePluginMu.Unlock()
 	if err != nil {
 		return api.RemovePluginResponse{}, err
 	}
 	d.log.Info("Plugin removed", "plugin", p.Name, "version", p.Version)
-	return api.RemovePluginResponse{Plugin: apiPlugin(p), Kept: d.unserveEngines(ctx, p)}, nil
+	kept, err := d.unserveEngines(ctx, p)
+	if err != nil {
+		return api.RemovePluginResponse{}, err
+	}
+	return api.RemovePluginResponse{Plugin: apiPlugin(p), Kept: kept}, nil
+}
+
+func (d *Daemon) stopEnginesForRemoval(ctx context.Context, p plugin.Plugin) error {
+	for _, rs := range d.registry.Services() {
+		if !slices.ContainsFunc(p.Engines, func(e *engine.Manifest) bool { return e.Name == rs.Engine }) {
+			continue
+		}
+		if _, served := d.services.Status(rs.Name()); served {
+			if err := d.services.Down(ctx, rs.Name()); err != nil {
+				if errors.Is(err, service.ErrNotActive) {
+					continue
+				}
+				return fmt.Errorf("stopping Service %s before removing Plugin %s: %w", rs.Name(), p.Name, err)
+			}
+		}
+	}
+	return nil
 }
 
 // unserveEngines stops serving the Services of the removed Plugin p's
@@ -37,20 +70,28 @@ func (d *Daemon) removePlugin(ctx context.Context, name string) (api.RemovePlugi
 // lose data), and returns every Service of them the Registry records. The
 // Registry keeps their ports, so adding the Plugin again gives each Service
 // its port and its data back.
-func (d *Daemon) unserveEngines(ctx context.Context, p plugin.Plugin) []api.KeptService {
+func (d *Daemon) unserveEngines(ctx context.Context, p plugin.Plugin) ([]api.KeptService, error) {
 	kept := []api.KeptService{}
+	var firstErr error
 	for _, rs := range d.registry.Services() {
 		if !slices.ContainsFunc(p.Engines, func(e *engine.Manifest) bool { return e.Name == rs.Engine }) {
 			continue
 		}
 		if _, served := d.services.Status(rs.Name()); served {
 			if err := d.services.Unserve(ctx, rs.Name()); err != nil {
-				d.log.Error("stopping the Service of a removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
+				if errors.Is(err, service.ErrNotActive) {
+					d.log.Warn("container engine unavailable while unserving inactive Service of removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
+				} else {
+					d.log.Error("stopping the Service of a removed Plugin", "plugin", p.Name, "service", rs.Name(), "err", err)
+					if firstErr == nil {
+						firstErr = fmt.Errorf("stopping Service %s of removed Plugin %s: %w", rs.Name(), p.Name, err)
+					}
+				}
 			}
 		}
 		kept = append(kept, api.KeptService{Name: rs.Name(), Volume: d.services.Volume(rs.Ref)})
 	}
-	return kept
+	return kept, firstErr
 }
 
 // pluginUsers are the Linked Projects any of whose Worktrees use p, each as

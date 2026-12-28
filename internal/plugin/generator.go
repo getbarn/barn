@@ -32,8 +32,11 @@ const callGenerator = "generator"
 // effectsResponse is a module's answer to a hook, command or Generator
 // call: the effects it asks for, in order.
 type effectsResponse struct {
+	Error   string   `json:"error"`
 	Effects []Effect `json:"effects"`
 }
+
+func (r *effectsResponse) responseErr() string { return r.Error }
 
 // ErrUnknownPlugin is returned by Generate for a Plugin that isn't
 // installed.

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -62,6 +63,11 @@ const (
 // open), so it keeps every module compiled, and reuses a call's result until
 // a file the module looked at changes: a call is a function of the
 // Project's files.
+type inflightCall struct {
+	done chan struct{}
+	res  result
+}
+
 type runtime struct {
 	opts  Options
 	wasm  wazero.Runtime
@@ -70,6 +76,7 @@ type runtime struct {
 	mu       sync.Mutex
 	compiled map[string]wazero.CompiledModule // by module SHA-256
 	results  map[string]map[string]result     // by Plugin name, then call key
+	inflight map[string]*inflightCall         // by call key, deduplicating cold WASM runs
 }
 
 // result is one call's outcome and the files it depended on, by absolute
@@ -92,7 +99,14 @@ func newRuntime(opts Options) (*runtime, error) {
 		wasm.Close(ctx)
 		return nil, err
 	}
-	return &runtime{opts: opts, wasm: wasm, cache: cache, compiled: map[string]wazero.CompiledModule{}, results: map[string]map[string]result{}}, nil
+	return &runtime{
+		opts:     opts,
+		wasm:     wasm,
+		cache:    cache,
+		compiled: map[string]wazero.CompiledModule{},
+		results:  map[string]map[string]result{},
+		inflight: map[string]*inflightCall{},
+	}, nil
 }
 
 // sharedCache is a compilation cache every runtime in the process with the
@@ -162,36 +176,100 @@ func (rt *runtime) forget(name string) {
 // is a linked Worktree, the main Worktree), and returns what it wrote to
 // stdout. The result is reused until a file the module looked at changes.
 func (rt *runtime) call(p Plugin, req request, dir string) ([]byte, error) {
-	in, mounts, err := encodeRequest(req, dir)
+	out, _, err := rt.callTracked(p, req, dir)
+	return out, err
+}
+
+const runtimeResultLimit = 256
+
+// callTracked is call, also returning the file states the call depended on.
+// Concurrent cold calls with the same key share a single WASM execution.
+func (rt *runtime) callTracked(p Plugin, req request, dir string) ([]byte, map[string]fileState, error) {
+	in, mounts, err := encodeRequest(p.APIVersion, req, dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	key := p.SHA256 + "\x00" + dir + "\x00" + string(in)
-	rt.mu.Lock()
-	cached, ok := rt.results[p.Name][key]
-	rt.mu.Unlock()
-	if ok && unchanged(cached.reads) {
-		return cached.out, cached.err
-	}
+	for {
+		rt.mu.Lock()
+		cached, ok := rt.results[p.Name][key]
+		if ok {
+			rt.mu.Unlock()
+			if unchanged(cached.reads) {
+				return cached.out, cached.reads, cached.err
+			}
+			rt.mu.Lock()
+		}
+		if call, running := rt.inflight[key]; running {
+			rt.mu.Unlock()
+			<-call.done
+			if call.res.err != nil {
+				return call.res.out, call.res.reads, call.res.err
+			}
+			if unchanged(call.res.reads) {
+				return call.res.out, call.res.reads, nil
+			}
+			continue
+		}
+		call := &inflightCall{done: make(chan struct{})}
+		rt.inflight[key] = call
+		rt.mu.Unlock()
 
-	out, err := rt.run(p, in, mounts)
-	reads := map[string]fileState{}
-	for _, m := range mounts {
-		maps.Copy(reads, m.recorded())
+		out, runErr := rt.run(p, in, mounts)
+		reads := map[string]fileState{}
+		for _, m := range mounts {
+			for k, v := range m.recorded() {
+				if _, exists := reads[k]; !exists {
+					reads[k] = v
+				}
+			}
+		}
+		res := result{out: out, err: runErr, reads: reads}
+		call.res = res
+
+		rt.mu.Lock()
+		delete(rt.inflight, key)
+		// Never cache failed executions, invalid JSON, or SDK error responses
+		// ({"error": "..."}), and only publish results whose observed
+		// dependencies still match.
+		if runErr == nil && cacheableOutput(out) && unchanged(reads) {
+			if rt.results[p.Name] == nil {
+				rt.results[p.Name] = map[string]result{}
+			} else if len(rt.results[p.Name]) >= runtimeResultLimit {
+				clear(rt.results[p.Name])
+			}
+			rt.results[p.Name][key] = res
+		}
+		rt.mu.Unlock()
+		close(call.done)
+		return out, reads, runErr
 	}
-	rt.mu.Lock()
-	if rt.results[p.Name] == nil {
-		rt.results[p.Name] = map[string]result{}
+}
+
+// cacheableOutput reports whether a module's stdout is valid JSON and does not
+// carry an SDK error envelope, so transient or file-independent SDK errors are
+// never pinned in the result cache.
+func cacheableOutput(out []byte) bool {
+	var env struct {
+		Error any `json:"error"`
 	}
-	rt.results[p.Name][key] = result{out: out, err: err, reads: reads}
-	rt.mu.Unlock()
-	return out, err
+	if err := json.Unmarshal(out, &env); err != nil {
+		return false
+	}
+	switch v := env.Error.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	default:
+		return false
+	}
 }
 
 // callFresh is call without reusing a result, for calls that are about
 // something other than the Project's files, such as an event.
 func (rt *runtime) callFresh(p Plugin, req request, dir string) ([]byte, error) {
-	in, mounts, err := encodeRequest(req, dir)
+	in, mounts, err := encodeRequest(p.APIVersion, req, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -201,8 +279,11 @@ func (rt *runtime) callFresh(p Plugin, req request, dir string) ([]byte, error) 
 // encodeRequest is req as the module reads it, about the Project in dir, and
 // the directories the module sees, by where it sees them: the Project and,
 // if dir is a linked Worktree, the main Worktree.
-func encodeRequest(req request, dir string) ([]byte, map[string]*recordingFS, error) {
-	req.APIVersion, req.Dir, req.HostDir = APIVersion, projectMount, dir
+func encodeRequest(apiVersion int, req request, dir string) ([]byte, map[string]*recordingFS, error) {
+	if apiVersion == 0 {
+		apiVersion = MinAPIVersion
+	}
+	req.APIVersion, req.Dir, req.HostDir = apiVersion, projectMount, dir
 	if abs, err := filepath.Abs(dir); err == nil {
 		req.HostDir = abs
 	}
@@ -316,12 +397,29 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 // fileState is what a module saw of a path in the Project: enough to tell
-// when it changes.
+// when it changes. When a regular file's mtime is within the filesystem's
+// coarse timestamp window when captured, its content hash is kept too so
+// rapid same-size rewrites still invalidate the cache.
+const (
+	// racyMtimeWindow covers coarse filesystem mtime granularity (up to 2s on
+	// FAT/exFAT/network mounts) as well as rapid back-to-back writes.
+	racyMtimeWindow = 2 * time.Second
+	// maxHashBytes bounds content hashing so large files checked only for
+	// existence never trigger big allocations.
+	maxHashBytes = 64 << 10
+)
+
 type fileState struct {
 	exists bool
 	dir    bool
+	reg    bool
 	size   int64
 	mod    time.Time
+	ctim   time.Time
+	dev    uint64
+	ino    uint64
+	racy   bool
+	hash   [32]byte
 }
 
 func stat(file string) fileState {
@@ -329,14 +427,62 @@ func stat(file string) fileState {
 	if err != nil {
 		return fileState{}
 	}
-	return fileState{exists: true, dir: fi.IsDir(), size: fi.Size(), mod: fi.ModTime()}
+	var dev, ino uint64
+	var ctim time.Time
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		dev = uint64(st.Dev)
+		ino = uint64(st.Ino)
+		ctim = time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))
+	}
+	fs := fileState{
+		exists: true,
+		dir:    fi.IsDir(),
+		reg:    fi.Mode().IsRegular(),
+		size:   fi.Size(),
+		mod:    fi.ModTime(),
+		ctim:   ctim,
+		dev:    dev,
+		ino:    ino,
+	}
+	if fs.reg && fs.size <= maxHashBytes && time.Since(fs.mod) < racyMtimeWindow {
+		if data, err := os.ReadFile(file); err == nil {
+			fs.racy = true
+			fs.hash = sha256.Sum256(data)
+		}
+	}
+	return fs
 }
 
 // unchanged reports whether every file in reads is as it was.
 func unchanged(reads map[string]fileState) bool {
 	for file, was := range reads {
-		if stat(file) != was {
+		fi, err := os.Stat(file)
+		if err != nil {
+			if was.exists {
+				return false
+			}
+			continue
+		}
+		if !was.exists || was.dir != fi.IsDir() || was.reg != fi.Mode().IsRegular() ||
+			was.size != fi.Size() || !was.mod.Equal(fi.ModTime()) {
 			return false
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			if was.dev != uint64(st.Dev) || was.ino != uint64(st.Ino) {
+				return false
+			}
+			if !was.ctim.Equal(time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))) {
+				return false
+			}
+		}
+		if was.racy {
+			if !fi.Mode().IsRegular() || fi.Size() > maxHashBytes {
+				return false
+			}
+			data, err := os.ReadFile(file)
+			if err != nil || sha256.Sum256(data) != was.hash {
+				return false
+			}
 		}
 	}
 	return true

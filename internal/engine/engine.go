@@ -58,6 +58,12 @@ type Manifest struct {
 	// WebPort is the container port of a web UI the Engine serves besides
 	// Port, such as Mailpit's inbox; 0 if none. It is published too.
 	WebPort int `toml:"web_port" json:"web_port,omitempty"`
+	// HostNetwork runs the container directly in the host network namespace
+	// (--network=host), eliminating container port-forwarder proxies such as
+	// rootless Podman's rootlessport. When true, Env, Command and Command
+	// readiness probes may use {host}, {port} (and {web_port} when WebPort
+	// is set) to bind the loopback address Barn assigns.
+	HostNetwork bool `toml:"host_network" json:"host_network,omitempty"`
 	// DataDir is where the Engine keeps its data in the container; a named
 	// volume is mounted there.
 	DataDir string `toml:"data_dir" json:"data_dir"`
@@ -80,6 +86,10 @@ type Manifest struct {
 	// Domains are the Service Domains Barn serves the Engine's ports at
 	// (see ServiceDomain); the first one's URL is {<engine>_endpoint}.
 	Domains []ServiceDomain `toml:"domains" json:"domains,omitempty"`
+
+	// hasHostNetworkKey records whether the TOML source explicitly set the
+	// host_network key (even to false), which older Barn API 1 parsers reject.
+	hasHostNetworkKey bool
 }
 
 // The kinds of readiness Probe.
@@ -95,10 +105,17 @@ const (
 	HTTP = "http"
 	// Command runs Command in the container, which must exit 0.
 	Command = "command"
+	// Postgres sends a Postgres v3 startup message over TCP and succeeds
+	// once the server answers with Authentication or ReadyForQuery (not
+	// SQLSTATE 57P03 "starting up"), avoiding exec probes.
+	Postgres = "postgres"
+	// MySQL reads a MySQL/MariaDB protocol v10 initial handshake greeting
+	// over TCP, avoiding exec probes during container startup.
+	MySQL = "mysql"
 )
 
 // kinds are the Probe kinds there are.
-var kinds = []string{Banner, RedisPing, HTTP, Command}
+var kinds = []string{Banner, RedisPing, HTTP, Command, Postgres, MySQL}
 
 // Probe is one check that an Engine is ready for clients. A connection alone
 // proves nothing: the container engine's port forwarder accepts connections
@@ -192,9 +209,16 @@ func (m *Manifest) Expand(args []string, values map[string]string) []string {
 // ContainerEnv is the environment of the container of a Service of m at
 // version, as KEY=value, sorted.
 func (m *Manifest) ContainerEnv(version string) []string {
+	return m.ContainerEnvFor(version, "127.0.0.1", m.Port, m.WebPort)
+}
+
+// ContainerEnvFor is ContainerEnv with explicit host, port and webPort
+// placeholder values for HostNetwork engines.
+func (m *Manifest) ContainerEnvFor(version, host string, port, webPort int) []string {
+	vals := m.containerValues(version, host, port, webPort)
 	var env []string
 	for _, k := range slices.Sorted(maps.Keys(m.Env)) {
-		env = append(env, k+"="+m.Expand([]string{m.Env[k]}, map[string]string{"version": version})[0])
+		env = append(env, k+"="+m.Expand([]string{m.Env[k]}, vals)[0])
 	}
 	return env
 }
@@ -202,7 +226,56 @@ func (m *Manifest) ContainerEnv(version string) []string {
 // ContainerCmd is the command of the container of a Service of m at
 // version; nil for the image's own.
 func (m *Manifest) ContainerCmd(version string) []string {
-	return m.Expand(m.Command, map[string]string{"version": version})
+	return m.ContainerCmdFor(version, "127.0.0.1", m.Port, m.WebPort)
+}
+
+// ContainerCmdFor is ContainerCmd with explicit host, port and webPort
+// placeholder values for HostNetwork engines.
+func (m *Manifest) ContainerCmdFor(version, host string, port, webPort int) []string {
+	return m.Expand(m.Command, m.containerValues(version, host, port, webPort))
+}
+
+// ExpandContainer expands args (such as a readiness probe Command) with the
+// container's placeholders for version, host, port and webPort.
+func (m *Manifest) ExpandContainer(args []string, version, host string, port, webPort int) []string {
+	return m.Expand(args, m.containerValues(version, host, port, webPort))
+}
+
+func (m *Manifest) containerValues(version, host string, port, webPort int) map[string]string {
+	vals := map[string]string{"version": version}
+	if m.HostNetwork {
+		vals["host"] = host
+		vals["port"] = strconv.Itoa(port)
+		if m.WebPort != 0 {
+			vals["web_port"] = strconv.Itoa(webPort)
+		}
+	}
+	return vals
+}
+
+func (m *Manifest) allowedContainerPlaceholders() []string {
+	if !m.HostNetwork {
+		return containerPlaceholders
+	}
+	if m.WebPort != 0 {
+		return []string{"user", "password", "version", "host", "port", "web_port"}
+	}
+	return []string{"user", "password", "version", "host", "port"}
+}
+
+// RequiresAPIVersion returns the minimum Plugin API version required to run m.
+// API 2 introduced host_network (with {host}/{port}/{web_port} placeholders)
+// and wire-level postgres/mysql readiness probes.
+func (m *Manifest) RequiresAPIVersion() int {
+	if m.HostNetwork || m.hasHostNetworkKey {
+		return 2
+	}
+	for _, p := range m.Ready {
+		if p.Kind == Postgres || p.Kind == MySQL {
+			return 2
+		}
+	}
+	return 1
 }
 
 // Variables are the Env Patch template variables each Service gives a
@@ -299,6 +372,7 @@ func Parse(source string, data []byte) (*Manifest, error) {
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		return nil, fmt.Errorf("%s: unknown key %s", source, undecoded[0])
 	}
+	m.hasHostNetworkKey = md.IsDefined("host_network")
 	if err := m.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}
@@ -331,12 +405,13 @@ func (m *Manifest) check() error {
 	if err := m.checkVersions(); err != nil {
 		return err
 	}
+	allowed := m.allowedContainerPlaceholders()
 	for _, k := range slices.Sorted(maps.Keys(m.Env)) {
-		if err := checkPlaceholders("env."+k, []string{m.Env[k]}, containerPlaceholders); err != nil {
+		if err := checkPlaceholders("env."+k, []string{m.Env[k]}, allowed); err != nil {
 			return err
 		}
 	}
-	if err := checkPlaceholders("command", m.Command, containerPlaceholders); err != nil {
+	if err := checkPlaceholders("command", m.Command, allowed); err != nil {
 		return err
 	}
 	for i := range m.Ready {
@@ -385,7 +460,7 @@ func (m *Manifest) checkProbe(i int, p *Probe) error {
 		if len(p.Command) == 0 {
 			return fmt.Errorf("%s.command is missing: a command probe runs it in the container", key)
 		}
-		return checkPlaceholders(key+".command", p.Command, containerPlaceholders)
+		return checkPlaceholders(key+".command", p.Command, m.allowedContainerPlaceholders())
 	}
 	p.Port = cmp.Or(p.Port, m.Port)
 	if p.Port != m.Port && p.Port != m.WebPort {

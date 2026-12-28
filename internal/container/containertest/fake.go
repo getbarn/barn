@@ -16,8 +16,10 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/getbarn/barn/internal/container"
 )
@@ -106,14 +108,15 @@ func (v *Volume) List(key string) []string {
 // Fake is a container engine whose containers are in-process servers. It is
 // safe for concurrent use.
 type Fake struct {
-	mu          sync.Mutex
-	servers     map[string]Server         // image repository (without tag) → Server
-	extra       map[string]map[int]Server // image repository → extra port → Server
-	commands    map[string]Command        // image repository → Command
-	containers  map[string]*fakeContainer
-	calls       []string
-	hold        chan struct{} // while non-nil, Start waits for it to close
-	unavailable error
+	mu                 sync.Mutex
+	servers            map[string]Server         // image repository (without tag) → Server
+	extra              map[string]map[int]Server // image repository → extra port → Server
+	commands           map[string]Command        // image repository → Command
+	containers         map[string]*fakeContainer
+	calls              []string
+	hold               chan struct{} // while non-nil, Start waits for it to close
+	unavailable        error
+	disableHostNetwork bool
 }
 
 type fakeContainer struct {
@@ -244,6 +247,38 @@ func (f *Fake) SetUnavailable(err error) {
 	f.unavailable = err
 }
 
+// SetHostNetworkSupport configures whether SupportsHostNetwork returns true
+// (default) or false (simulating Docker Desktop / older Rootless Docker).
+func (f *Fake) SetHostNetworkSupport(supported bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.disableHostNetwork = !supported
+}
+
+// SupportsHostNetwork implements container.HostNetworkSupport.
+func (f *Fake) SupportsHostNetwork(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unavailable != nil {
+		return false, f.unavailable
+	}
+	return !f.disableHostNetwork, nil
+}
+
+// SpecMatches implements container.SpecChecker.
+func (f *Fake) SpecMatches(_ context.Context, spec container.Spec) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unavailable != nil {
+		return false, f.unavailable
+	}
+	c := f.containers[spec.Name]
+	if c == nil {
+		return false, nil
+	}
+	return !fakeSpecChanged(c.spec, spec), nil
+}
+
 // Kill stops the named container behind Barn's back, as `docker stop`
 // would.
 func (f *Fake) Kill(name string) {
@@ -288,9 +323,11 @@ func (f *Fake) Start(ctx context.Context, spec container.Spec) (string, error) {
 		return "", fmt.Errorf("the fake container engine can't run %s", spec.Image)
 	}
 	c := f.containers[spec.Name]
-	if c != nil && c.spec.Image != spec.Image {
-		// Recreated on the new image, keeping its volume.
-		f.calls = append(f.calls, "recreate "+spec.Name+" "+spec.Image)
+	if c != nil && fakeSpecChanged(c.spec, spec) {
+		if c.spec.Image != spec.Image {
+			// Recreated on the new image, keeping its volume.
+			f.calls = append(f.calls, "recreate "+spec.Name+" "+spec.Image)
+		}
 		f.mu.Unlock()
 		f.stop(c)
 		f.mu.Lock()
@@ -311,20 +348,28 @@ func (f *Fake) Start(ctx context.Context, spec container.Spec) (string, error) {
 		}
 	}
 	conns := &connSet{conns: map[net.Conn]bool{}}
-	listen := func() (net.Listener, error) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+	listenAt := func(addr string) (net.Listener, error) {
+		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			return nil, err
 		}
 		return &trackingListener{Listener: ln, conns: conns}, nil
 	}
-	ln, err := listen()
+	mainAddr := "127.0.0.1:0"
+	if spec.NetworkMode == "host" && spec.Host != "" && spec.HostPort != 0 {
+		mainAddr = net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostPort))
+	}
+	ln, err := listenAt(mainAddr)
 	if err != nil {
 		return "", err
 	}
 	c.extra = map[int]net.Listener{}
 	for port, server := range extra {
-		eln, err := listen()
+		extraAddr := "127.0.0.1:0"
+		if spec.NetworkMode == "host" && spec.Host != "" && spec.HostWebPort != 0 && len(spec.ExtraPorts) > 0 && port == spec.ExtraPorts[0] {
+			extraAddr = net.JoinHostPort(spec.Host, strconv.Itoa(spec.HostWebPort))
+		}
+		eln, err := listenAt(extraAddr)
 		if err != nil {
 			ln.Close()
 			for _, l := range c.extra {
@@ -338,6 +383,20 @@ func (f *Fake) Start(ctx context.Context, spec container.Spec) (string, error) {
 	c.conns, c.ln = conns, ln
 	go server(c.ln, c.spec, c.volume)
 	return ln.Addr().String(), nil
+}
+
+func fakeSpecChanged(a, b container.Spec) bool {
+	return a.Image != b.Image ||
+		a.NetworkMode != b.NetworkMode ||
+		a.Host != b.Host ||
+		a.HostPort != b.HostPort ||
+		a.HostWebPort != b.HostWebPort ||
+		a.Port != b.Port ||
+		!slices.Equal(a.ExtraPorts, b.ExtraPorts) ||
+		a.Volume != b.Volume ||
+		a.VolumeTarget != b.VolumeTarget ||
+		!slices.Equal(a.Cmd, b.Cmd) ||
+		!slices.Equal(a.Env, b.Env)
 }
 
 func (f *Fake) Stop(ctx context.Context, name string) error {
@@ -359,11 +418,29 @@ func (f *Fake) stop(c *fakeContainer) {
 	c.ln, c.extra = nil, nil
 	f.mu.Unlock()
 	if ln != nil {
+		shutdownListener(ln)
 		ln.Close()
 		for _, l := range extra {
+			shutdownListener(l)
 			l.Close()
 		}
 		conns.closeAll()
+	}
+}
+
+// shutdownListener transitions the underlying kernel TCP socket out of LISTEN
+// state immediately so concurrent dials get ECONNREFUSED even if a forked
+// child process in a parallel test briefly holds an inherited fd before exec.
+func shutdownListener(ln net.Listener) {
+	if tl, ok := ln.(*trackingListener); ok {
+		ln = tl.Listener
+	}
+	if tcpLn, ok := ln.(*net.TCPListener); ok {
+		if raw, err := tcpLn.SyscallConn(); err == nil {
+			_ = raw.Control(func(fd uintptr) {
+				_ = syscall.Shutdown(int(fd), syscall.SHUT_RDWR)
+			})
+		}
 	}
 }
 
@@ -399,7 +476,7 @@ func (f *Fake) Exec(ctx context.Context, name string, cmd []string) (container.O
 	f.mu.Unlock()
 	switch {
 	case !running:
-		return container.Output{}, fmt.Errorf("container %s is not running", name)
+		return container.Output{}, fmt.Errorf("container %s: %w", name, container.ErrNotRunning)
 	case command == nil || len(cmd) == 0:
 		return container.Output{ExitCode: 127, Stderr: fmt.Appendf(nil, "the fake container engine can't run %q in %s\n", cmd, spec.Image)}, nil
 	}

@@ -162,5 +162,7 @@ func (h *Host) Hook(p Plugin, ev Event, dir string) ([]Effect, error) {
 // Hooked reports whether any installed Plugin hooks event, wherever it is
 // used.
 func (h *Host) Hooked(event string) bool {
-	return slices.ContainsFunc(h.List(), func(p Plugin) bool { return slices.Contains(p.Hooks, event) })
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.snap.hooked[event]
 }

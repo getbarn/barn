@@ -50,13 +50,23 @@ func (d *Daemon) setupPlan(p registry.Project, w worktreeRef) prepare.Plan {
 		if !w.main && len(cfg.Copy) > 0 {
 			steps = append(steps, copyStep(p, w, cfg.Copy))
 		}
+		var provision []prepare.Step
 		if step, ok := d.databaseStep(p, w, cfg); ok {
-			steps = append(steps, step)
+			provision = append(provision, step)
 		}
 		if step, ok := d.testDatabaseStep(p, w, cfg); ok {
-			steps = append(steps, step)
+			provision = append(provision, step)
 		}
-		steps = append(steps, d.bucketSteps(p, w, cfg)...)
+		buckets := d.bucketSteps(p, w, cfg)
+		switch {
+		case len(provision) == 0:
+			steps = append(steps, buckets...)
+		case len(buckets) > 0:
+			provision = append(provision, prepare.Sequence(buckets...))
+			steps = append(steps, prepare.Parallel(provision...))
+		default:
+			steps = append(steps, prepare.Parallel(provision...))
+		}
 		steps = append(steps, prepare.Step{Name: "env", Run: func(ctx context.Context, _ io.Writer) error {
 			defer d.lockLifecycle(w.dir)()
 			plan, err := d.planEnvPatch(p, w)
@@ -75,9 +85,11 @@ func (d *Daemon) setupPlan(p registry.Project, w worktreeRef) prepare.Plan {
 			}
 			return d.applyPlan(p, testPlan)
 		}})
-		env := d.setupEnv(ctx, p, w, w.dir, cfg)
-		for _, command := range cfg.OnCreate {
-			steps = append(steps, prepare.Shell("on_create: "+command, command, w.dir, env))
+		if len(cfg.OnCreate) > 0 {
+			env := d.setupEnv(ctx, p, w, w.dir, cfg)
+			for _, command := range cfg.OnCreate {
+				steps = append(steps, prepare.Shell("on_create: "+command, command, w.dir, env))
+			}
 		}
 		steps = append(steps, d.preparingHookSteps(p, w, cfg)...)
 		return steps, nil

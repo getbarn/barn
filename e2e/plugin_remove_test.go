@@ -1,6 +1,9 @@
 package e2e
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -170,4 +173,47 @@ func TestAPluginNotInstalledCantBeRemoved(t *testing.T) {
 		t.Fatalf("removing a Plugin that isn't installed exited 0:\n%s", res.Output())
 	}
 	assertContains(t, res.Stderr, "no Plugin named redis is installed; `barn plugin list` lists them")
+}
+
+func TestRemovingAnInactiveEnginePluginSucceedsWhenContainerEngineUnavailable(t *testing.T) {
+	t.Parallel()
+	d := kvDaemon(t)
+	repo := serviceProject(t, "rm-kv-offline", `kv = "1"`, "")
+	d.MustRunCLI(repo.Dir, "link", "--yes")
+	d.MustRunCLI(repo.Dir, "unlink")
+
+	// Engine becomes unavailable while kv:1 was never started.
+	d.Engine.SetUnavailable(errors.New("podman stopped"))
+	res := d.MustRunCLI(d.Home, "plugin", "remove", "kv")
+	assertContains(t, res.Stdout, "Removed Plugin kv")
+}
+
+func TestUpdatingAnInactiveEnginePluginToHostNetworkSucceedsWhenEngineUnavailable(t *testing.T) {
+	t.Parallel()
+	d := kvDaemon(t)
+	repo := serviceProject(t, "upd-kv-offline", `kv = "1"`, "")
+	d.MustRunCLI(repo.Dir, "link", "--yes")
+
+	v2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(v2, "plugin.json"), []byte(`{"name":"kv","version":"0.2.0","api_version":2,"engines":["kv.toml"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v2, "kv.toml"), []byte(`
+name = "kv"
+default_version = "1"
+image = "docker.io/library/redis"
+port = 7379
+host_network = true
+data_dir = "/data"
+[[ready]]
+kind = "redis-ping"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Engine becomes unavailable while kv:1 was never started; updating to a
+	// host_network manifest must still succeed.
+	d.Engine.SetUnavailable(errors.New("podman stopped"))
+	res := d.MustRunCLI(d.Home, "plugin", "add", "--yes", v2)
+	assertContains(t, res.Stdout, "kv 0.2.0")
 }

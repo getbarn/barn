@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -112,10 +113,57 @@ func (e Environment) LookPath(name string) (string, error) {
 }
 
 // Find finds PHP, Node and Ruby in e and asks each for its version (and PHP
-// for its extensions). It always returns all three, in that order; one that
-// wasn't found has no Version.
+// for its extensions) in parallel. It always returns all three, in that
+// order; one that wasn't found has no Version.
 func (e Environment) Find(ctx context.Context) []Runtime {
-	return []Runtime{e.findPHP(ctx), e.findNode(ctx), e.findRuby(ctx)}
+	found := make([]Runtime, 3)
+	var wg sync.WaitGroup
+	wg.Go(func() { found[0] = e.findPHP(ctx) })
+	wg.Go(func() { found[1] = e.findNode(ctx) })
+	wg.Go(func() { found[2] = e.findRuby(ctx) })
+	wg.Wait()
+	return found
+}
+
+// FindNeeded finds only the Runtimes whose project manifests exist in e.Dir
+// (composer.json for PHP, package.json for Node, Gemfile for Ruby), in
+// parallel. Check only inspects Runtimes whose manifests exist, so skipping
+// unused Runtimes avoids spawning unnecessary subprocesses on cold starts.
+func (e Environment) FindNeeded(ctx context.Context) []Runtime {
+	needPHP := manifestPresent(e.Dir, "composer.json")
+	needNode := manifestPresent(e.Dir, "package.json")
+	needRuby := manifestPresent(e.Dir, "Gemfile")
+	if !needPHP && !needNode && !needRuby {
+		return []Runtime{}
+	}
+	var php, node, ruby Runtime
+	var wg sync.WaitGroup
+	if needPHP {
+		wg.Go(func() { php = e.findPHP(ctx) })
+	}
+	if needNode {
+		wg.Go(func() { node = e.findNode(ctx) })
+	}
+	if needRuby {
+		wg.Go(func() { ruby = e.findRuby(ctx) })
+	}
+	wg.Wait()
+	found := make([]Runtime, 0, 3)
+	if needPHP {
+		found = append(found, php)
+	}
+	if needNode {
+		found = append(found, node)
+	}
+	if needRuby {
+		found = append(found, ruby)
+	}
+	return found
+}
+
+func manifestPresent(dir, name string) bool {
+	_, err := os.Stat(filepath.Join(dir, name))
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // phpInfo prints PHP_VERSION, then one loaded extension per line.

@@ -37,7 +37,7 @@ func TestMySQLDatabasesOnARealContainerEngine(t *testing.T) {
 		for _, version := range []struct {
 			version, services string
 			port              int
-		}{{"8.4", "", 3306}, {"8.0", "[services]\nmysql = \"8.0\"\n", 33080}} {
+		}{{"8.4", "", 3306}, {"8.0", "[services]\nmysql = \"8.0\"\n", 33080}, {"5.7", "[services]\nmysql = \"5.7\"\n", 33057}} {
 			t.Run(name+"/"+version.version, func(t *testing.T) {
 				t.Parallel()
 				d, prefix := realEngineDaemon(t, engine)

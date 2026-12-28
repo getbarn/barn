@@ -17,9 +17,15 @@ import (
 	"github.com/getbarn/barn/internal/detect"
 )
 
-// APIVersion is the Plugin API version this Barn speaks. Until Barn
-// 1.0 only this version is accepted, and it may change freely (ADR-0007).
-const APIVersion = 1
+// MinAPIVersion and APIVersion are the Plugin API versions this Barn speaks
+// (inclusive). API 2 adds Engine host_network, {host}/{port}/{web_port}
+// placeholders, and wire-level postgres/mysql readiness probes; API 1 Plugins
+// remain accepted so existing Recipes, Integrations, and older Engines keep
+// working alongside API 2 Engine releases in the Catalog.
+const (
+	MinAPIVersion = 1
+	APIVersion    = 2
+)
 
 // ManifestFile is a Plugin's manifest, at the top of its directory.
 const ManifestFile = "plugin.json"
@@ -35,8 +41,8 @@ type Manifest struct {
 	Name string `json:"name"`
 	// Version is the Plugin's own version, such as "1.2.0".
 	Version string `json:"version"`
-	// APIVersion is the Plugin API version it targets; only APIVersion is
-	// accepted.
+	// APIVersion is the Plugin API version it targets; MinAPIVersion through
+	// APIVersion are accepted.
 	APIVersion int `json:"api_version"`
 	// Module is its WASM module, relative to its directory; DefaultModule
 	// if empty. Only a Plugin with calls to answer, such as a Recipe's,
@@ -173,11 +179,11 @@ func parseManifest(data []byte) (Manifest, error) {
 	case head.APIVersion == 0:
 		return Manifest{}, fmt.Errorf("api_version isn't set; set it to the Plugin API version the Plugin targets (this Barn speaks %d)", APIVersion)
 	case head.APIVersion > APIVersion:
-		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Barn speaks only version %d; "+
+		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Barn speaks only up to version %d; "+
 			"update Barn, or use a release of %s built for Plugin API %d", head.Name, head.APIVersion, APIVersion, head.Name, APIVersion)
-	case head.APIVersion < APIVersion:
-		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Barn speaks only version %d; "+
-			"use a release of %s built for Plugin API %d", head.Name, head.APIVersion, APIVersion, head.Name, APIVersion)
+	case head.APIVersion < MinAPIVersion:
+		return Manifest{}, fmt.Errorf("Plugin %s targets Plugin API version %d, but this Barn speaks versions %d to %d; "+
+			"use a release of %s built for Plugin API %d", head.Name, head.APIVersion, MinAPIVersion, APIVersion, head.Name, APIVersion)
 	}
 	var m Manifest
 	dec := json.NewDecoder(bytes.NewReader(data))

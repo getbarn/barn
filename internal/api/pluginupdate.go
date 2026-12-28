@@ -11,12 +11,13 @@ type PluginUpdate struct {
 	// SHA256 is the release's, as the Catalog lists it. Updating checks it
 	// is still the one confirmed.
 	SHA256 string `json:"sha256"`
-	// NewEffects and NewHTTPHosts are the capabilities the release asks
-	// for that the installed version doesn't have: updating to it needs a
-	// new confirmation. Only an update preview fills them in, since they
-	// are read from the release itself.
-	NewEffects   []PluginEffect `json:"newEffects,omitempty"`
-	NewHTTPHosts []string       `json:"newHttpHosts,omitempty"`
+	// NewEffects, NewHTTPHosts and NewHostNetworkEngines are the
+	// capabilities the release asks for that the installed version doesn't
+	// have: updating to it needs a new confirmation. Only an update preview
+	// fills them in, since they are read from the release itself.
+	NewEffects            []PluginEffect `json:"newEffects,omitempty"`
+	NewHTTPHosts          []string       `json:"newHttpHosts,omitempty"`
+	NewHostNetworkEngines []string       `json:"newHostNetworkEngines,omitempty"`
 }
 
 // UpdatePluginsRequest is the body of POST /v1/plugins/update: update

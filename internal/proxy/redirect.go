@@ -43,7 +43,7 @@ func StartRedirect(addr string, httpsPort string, rootDomain func() string, serv
 	if err != nil {
 		return nil, err
 	}
-	r := &Redirect{listener: newFanIn(ln), server: &http.Server{
+	r := &Redirect{listener: newFanIn(ln, listenCompanionLoopback(ln)), server: &http.Server{
 		Handler:           redirectHandler(httpsPort, rootDomain, serves, plain),
 		ReadHeaderTimeout: 10 * time.Second,
 	}}

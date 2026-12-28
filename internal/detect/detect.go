@@ -36,35 +36,104 @@ type Rule struct {
 	Any []Rule `json:"any,omitempty"`
 }
 
-// Match reports whether the Project in dir matches r and, if it does, the
-// rule that matched, described for people, such as "artisan exists".
-func (r Rule) Match(dir string) (string, bool) {
+// Scanner evaluates detection rules against one Project directory, reading
+// composer.json, package.json and Gemfile at most once across all rules and
+// notifying onTouch (if set) before each path is inspected.
+type Scanner struct {
+	dir     string
+	onTouch func(path string)
+
+	files    map[string]bool
+	composer map[string]bool
+	hasComp  bool
+	gems     map[string]bool
+	hasGems  bool
+	pkgs     map[string]bool
+	hasPkgs  bool
+}
+
+// NewScanner returns a Scanner for the Project directory dir. If onTouch is
+// non-nil, it is called with each absolute path before it is stated or read.
+func NewScanner(dir string, onTouch func(path string)) *Scanner {
+	return &Scanner{dir: dir, onTouch: onTouch, files: map[string]bool{}}
+}
+
+func (s *Scanner) touch(path string) {
+	if s.onTouch != nil {
+		s.onTouch(path)
+	}
+}
+
+func (s *Scanner) hasFile(rel string) bool {
+	if ok, seen := s.files[rel]; seen {
+		return ok
+	}
+	path := filepath.Join(s.dir, rel)
+	s.touch(path)
+	fi, err := os.Stat(path)
+	ok := err == nil && fi.Mode().IsRegular()
+	s.files[rel] = ok
+	return ok
+}
+
+func (s *Scanner) composerPackages() map[string]bool {
+	if !s.hasComp {
+		s.hasComp = true
+		path := filepath.Join(s.dir, "composer.json")
+		s.touch(path)
+		s.composer = jsonKeys(path, "require", "require-dev")
+	}
+	return s.composer
+}
+
+func (s *Scanner) gemList() map[string]bool {
+	if !s.hasGems {
+		s.hasGems = true
+		path := filepath.Join(s.dir, "Gemfile")
+		s.touch(path)
+		s.gems = readGems(path)
+	}
+	return s.gems
+}
+
+func (s *Scanner) nodePackages() map[string]bool {
+	if !s.hasPkgs {
+		s.hasPkgs = true
+		path := filepath.Join(s.dir, "package.json")
+		s.touch(path)
+		s.pkgs = jsonKeys(path, "dependencies", "devDependencies")
+	}
+	return s.pkgs
+}
+
+// Match reports whether the Project matches r and, if it does, the rule that
+// matched, described for people, such as "artisan exists".
+func (s *Scanner) Match(r Rule) (string, bool) {
 	switch {
 	case r.File != "":
-		fi, err := os.Stat(filepath.Join(dir, r.File))
-		if err != nil || !fi.Mode().IsRegular() {
+		if !s.hasFile(r.File) {
 			return "", false
 		}
 		return r.File + " exists", true
 	case r.Composer != "":
-		if !ComposerPackages(dir)[r.Composer] {
+		if !s.composerPackages()[r.Composer] {
 			return "", false
 		}
 		return "composer.json requires " + r.Composer, true
 	case r.Gem != "":
-		if !Gems(dir)[r.Gem] {
+		if !s.gemList()[r.Gem] {
 			return "", false
 		}
 		return "Gemfile declares " + r.Gem, true
 	case r.Package != "":
-		if !Packages(dir)[r.Package] {
+		if !s.nodePackages()[r.Package] {
 			return "", false
 		}
 		return "package.json depends on " + r.Package, true
 	case len(r.All) > 0:
 		var matched []string
 		for _, rule := range r.All {
-			m, ok := rule.Match(dir)
+			m, ok := s.Match(rule)
 			if !ok {
 				return "", false
 			}
@@ -74,12 +143,18 @@ func (r Rule) Match(dir string) (string, bool) {
 	case len(r.Any) > 0:
 		// The first that matches, in the order declared, is the one named.
 		for _, rule := range r.Any {
-			if m, ok := rule.Match(dir); ok {
+			if m, ok := s.Match(rule); ok {
 				return m, true
 			}
 		}
 	}
 	return "", false
+}
+
+// Match reports whether the Project in dir matches r and, if it does, the
+// rule that matched, described for people, such as "artisan exists".
+func (r Rule) Match(dir string) (string, bool) {
+	return NewScanner(dir, nil).Match(r)
 }
 
 // gemLine matches a Gemfile line declaring a gem: gem "name", ….
@@ -88,7 +163,11 @@ var gemLine = regexp.MustCompile(`^\s*gem\s*\(?\s*["']([^"']+)["']`)
 // Gems are the gems the Gemfile in dir declares; none without a readable
 // Gemfile.
 func Gems(dir string) map[string]bool {
-	data, err := os.ReadFile(filepath.Join(dir, "Gemfile"))
+	return readGems(filepath.Join(dir, "Gemfile"))
+}
+
+func readGems(file string) map[string]bool {
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil
 	}

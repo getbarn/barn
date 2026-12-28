@@ -33,8 +33,12 @@ type Checkout struct {
 func (c Checkout) Main() bool { return c.Dir == c.MainDir }
 
 // Resolve finds the Worktree containing dir and the repository that owns it,
-// through git's common directory.
+// through git's common directory. When dir is itself the root of a checkout,
+// its .git entry is read directly without spawning git.
 func Resolve(ctx context.Context, dir string) (Checkout, error) {
+	if c, ok := resolveFast(dir); ok {
+		return c, nil
+	}
 	cmd := gitCommand(ctx, dir, "rev-parse", "--path-format=absolute",
 		"--show-toplevel", "--git-dir", "--git-common-dir")
 	var stderr bytes.Buffer

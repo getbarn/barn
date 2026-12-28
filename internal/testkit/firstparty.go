@@ -33,6 +33,9 @@ const firstPartyModule = "github.com/getbarn/plugins"
 // runner, where nothing else may have needed it.
 var firstPartySource = sync.OnceValues(func() (struct{ dir, version string }, error) {
 	var src struct{ dir, version string }
+	if dir := os.Getenv("BARN_PLUGINS_DIR"); dir != "" {
+		return struct{ dir, version string }{dir: dir, version: ""}, nil
+	}
 	gomod, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
 		return src, fmt.Errorf("finding Barn's module: %w", err)
@@ -179,14 +182,21 @@ func readFirstParty(dir, version, name string) (map[string][]byte, error) {
 // in the shared test cache (cacheHome), keyed by the module's version and
 // the Go toolchain, since a pinned version's source never changes.
 func buildFirstParty(dir, version, name string) ([]byte, error) {
-	cached := filepath.Join(cacheHome, "first-party", version+"-"+runtime.Version(), name+".wasm")
-	if module, err := os.ReadFile(cached); err == nil {
-		return module, nil
+	var cached string
+	if version != "" {
+		cached = filepath.Join(cacheHome, "first-party", version+"-"+runtime.Version(), name+".wasm")
+		if module, err := os.ReadFile(cached); err == nil {
+			return module, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(cached), 0o755); err != nil {
+			return nil, err
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(cached), 0o755); err != nil {
-		return nil, err
+	tmpDir := os.TempDir()
+	if cached != "" {
+		tmpDir = filepath.Dir(cached)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(cached), "."+name+"-*.wasm")
+	tmp, err := os.CreateTemp(tmpDir, "."+name+"-*.wasm")
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +207,9 @@ func buildFirstParty(dir, version, name string) ([]byte, error) {
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOFLAGS=-mod=readonly")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("building first-party Plugin %s from %s: %v\n%s", name, dir, err, out)
+	}
+	if cached == "" {
+		return os.ReadFile(tmp.Name())
 	}
 	if err := os.Rename(tmp.Name(), cached); err != nil {
 		return nil, err

@@ -43,6 +43,10 @@ func readEngines(fsys fs.FS, dir string, m Manifest) ([]*engine.Manifest, error)
 		if err != nil {
 			return nil, err
 		}
+		if req := e.RequiresAPIVersion(); m.APIVersion < req {
+			return nil, fmt.Errorf("%s: Engine %s uses Plugin API %d features (such as host_network or wire-level postgres/mysql probes), "+
+				"so plugin.json must set api_version to %d (not %d)", file, e.Name, req, req, m.APIVersion)
+		}
 		for _, other := range engines {
 			if other.Name == e.Name {
 				return nil, fmt.Errorf("Plugin %s adds the Engine %s twice", m.Name, e.Name)
@@ -61,24 +65,18 @@ func readEngines(fsys fs.FS, dir string, m Manifest) ([]*engine.Manifest, error)
 // Engines are every Engine Barn can run: the installed Plugins', by
 // Plugin name.
 func (h *Host) Engines() engine.Set {
-	var set engine.Set
-	for _, p := range h.List() {
-		set = append(set, p.Engines...)
-	}
-	return set
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return slices.Clone(h.snap.engines)
 }
 
 // ServiceDomain finds the installed Engine that declares the Service Domain
 // whose label is label, such as Mailpit's for "mail".
 func (h *Host) ServiceDomain(label string) (*engine.Manifest, engine.ServiceDomain, bool) {
-	for _, p := range h.List() {
-		for _, e := range p.Engines {
-			if d, ok := e.Domain(label); ok {
-				return e, d, true
-			}
-		}
-	}
-	return nil, engine.ServiceDomain{}, false
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	e, ok := h.snap.serviceDomains[label]
+	return e.engine, e.domain, ok
 }
 
 // checkEngineNames reports an Engine p adds that takes the name of another

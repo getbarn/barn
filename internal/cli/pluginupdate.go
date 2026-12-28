@@ -123,7 +123,7 @@ func printOutOfDate(w io.Writer, files []api.OutOfDateFile) {
 // needsConfirming reports whether any update asks for new capabilities.
 func needsConfirming(updates []api.PluginUpdate) bool {
 	for _, u := range updates {
-		if len(u.NewEffects) > 0 || len(u.NewHTTPHosts) > 0 {
+		if len(u.NewEffects) > 0 || len(u.NewHTTPHosts) > 0 || len(u.NewHostNetworkEngines) > 0 {
 			return true
 		}
 	}
@@ -143,6 +143,9 @@ func printUpdates(w io.Writer, updates []api.PluginUpdate) {
 		}
 		if len(u.NewHTTPHosts) > 0 {
 			fmt.Fprintf(w, "  may now send HTTP requests to %s\n", strings.Join(u.NewHTTPHosts, ", "))
+		}
+		if len(u.NewHostNetworkEngines) > 0 {
+			fmt.Fprintf(w, "  may now run Engine %s with host networking (container shares host network namespace)\n", andList(u.NewHostNetworkEngines))
 		}
 	}
 }

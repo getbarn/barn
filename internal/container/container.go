@@ -29,6 +29,11 @@ type Engine interface {
 	//
 	// The container may not be ready when Start returns: the published
 	// port can accept connections before anything listens inside.
+	//
+	// An error wrapping ErrStartUnconfirmed means the engine was asked to
+	// start the container and never answered, so it may still start. After
+	// any other error, including ctx's, a container that isn't running
+	// stays that way.
 	Start(ctx context.Context, spec Spec) (addr string, err error)
 	// Stop stops the named container if it is running. A container that
 	// doesn't exist is not an error.
@@ -68,6 +73,14 @@ type Spec struct {
 	// ExtraPorts are more container ports, published like Port; Running
 	// gives their host addresses.
 	ExtraPorts []int
+	// NetworkMode, when set (e.g. "host"), overrides the container engine's
+	// default bridge networking. In "host" mode the container binds Host
+	// directly on HostPort (and HostWebPort for ExtraPorts[0] when set)
+	// with no PortBindings or rootlessport proxy hop.
+	NetworkMode string
+	Host        string
+	HostPort    int
+	HostWebPort int
 	// Volume is a named volume mounted at VolumeTarget, so data survives
 	// the container being stopped (or re-created).
 	Volume       string
@@ -87,5 +100,42 @@ func Repository(image string) string {
 	return image
 }
 
+// HostNetworkSupport is optionally implemented by an Engine to report
+// whether --network=host containers share Barn's host loopback namespace.
+// Native Linux Docker, Rootless Docker >= 29.5, and Linux Podman do;
+// Docker Desktop (including WSL2) and older Rootless Docker do not, so Barn
+// falls back to bridge port publishing there. An error means the engine's
+// capabilities could not be determined (and callers must not assume bridge
+// fallback or cache the error).
+type HostNetworkSupport interface {
+	SupportsHostNetwork(ctx context.Context) (bool, error)
+}
+
+// SpecChecker is optionally implemented by an Engine to report whether an
+// existing Barn-managed container matches spec's image and runtime config
+// fingerprint (used when adopting a container left running across restarts).
+type SpecChecker interface {
+	SpecMatches(ctx context.Context, spec Spec) (bool, error)
+}
+
+// VerifiedEngine is optionally implemented by an Engine that binds start,
+// inspection, execution, and stop operations to an inspected container ID
+// and expected Barn Service ownership label (dev.getbarn.service).
+type VerifiedEngine interface {
+	StartVerified(ctx context.Context, spec Spec) (id, addr string, err error)
+	InspectService(ctx context.Context, name, expectedService string, port int) (id, addr string, running bool, err error)
+	ExecVerified(ctx context.Context, name, expectedID, expectedService string, cmd []string) (Output, error)
+	StopVerified(ctx context.Context, name, expectedID, expectedService string) error
+}
+
 // ErrUnavailable means no container engine could be reached.
 var ErrUnavailable = errors.New("no container engine is available")
+
+// ErrStartUnconfirmed means the engine was asked to start a container but the
+// answer was lost (the connection broke, or the caller stopped waiting), so
+// the container may still start after Start returned.
+var ErrStartUnconfirmed = errors.New("the container engine didn't confirm the start")
+
+// ErrNotRunning means the container does not exist or is not running, so an
+// Exec command definitely never started.
+var ErrNotRunning = errors.New("container is not running")

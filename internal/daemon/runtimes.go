@@ -41,7 +41,7 @@ func (d *Daemon) resolveWorktree(ctx context.Context, dir string) (worktreeConfi
 // database engine. Its notes are only those Runtime warnings.
 func (d *Daemon) resolveRuntimes(ctx context.Context, dir string) (worktreeConfig, error) {
 	env := runtimes.Environ(ctx, dir, d.cfg.Env)
-	res, err := d.plugins.ResolveDir(dir, env.Find(ctx)...)
+	res, err := d.plugins.ResolveDir(dir, env.FindNeeded(ctx)...)
 	if err != nil {
 		return worktreeConfig{}, err
 	}

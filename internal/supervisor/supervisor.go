@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -73,11 +74,10 @@ type Supervisor struct {
 	// may use it after unlocking mu.
 	groups map[string]map[string]*Process
 
-	outMu      sync.Mutex
-	seq        uint64                        // number of the last line written
-	outputs    map[string]map[string]*output // group → Process name → its output
-	outChanged chan struct{}                 // closed and replaced on every line
-	readers    sync.WaitGroup                // goroutines copying Process output
+	outMu   sync.RWMutex
+	seq     atomic.Uint64           // number of the last line written
+	outputs map[string]*groupOutput // group → its Processes' outputs & notifier
+	readers sync.WaitGroup          // goroutines copying Process output
 }
 
 // Options tune a Supervisor. The zero value is the defaults.
@@ -135,12 +135,11 @@ func New(log *slog.Logger, opts Options) *Supervisor {
 		opts.LogBackups = DefaultLogBackups
 	}
 	return &Supervisor{
-		log:        log,
-		clock:      opts.Clock,
-		opts:       opts,
-		groups:     map[string]map[string]*Process{},
-		outputs:    map[string]map[string]*output{},
-		outChanged: make(chan struct{}),
+		log:     log,
+		clock:   opts.Clock,
+		opts:    opts,
+		groups:  map[string]map[string]*Process{},
+		outputs: map[string]*groupOutput{},
 	}
 }
 
@@ -287,6 +286,11 @@ const (
 	StateStopped State = "stopped"
 )
 
+// ErrStopped is returned by WaitAddr when the Process has been stopped (or is
+// stopping), telling callers such as the proxy Router to re-resolve any
+// replacement Process instead of forwarding to the dying run.
+var ErrStopped = errors.New("Process was stopped")
+
 // Process is one supervised Process. It keeps its identity across crash
 // restarts; each start of its command is a run.
 type Process struct {
@@ -303,22 +307,37 @@ type Process struct {
 	crashes []time.Time // when it crashed, within the last CrashWindow
 	timer   clock.Timer // the pending restart, if any
 	stopped bool        // stop was called; nothing restarts it any more
+	stopCh  chan struct{}
 }
 
 // run is one start of a Process's command.
 type run struct {
 	port int
+	addr string
 	cmd  *exec.Cmd
 
-	exited  chan struct{} // closed once it has exited and its output is read
-	exitErr error         // why it exited; read only after exited is closed
+	procDone chan struct{} // closed immediately when cmd.Wait returns, before port release
+	exited   chan struct{} // closed once it has exited and its output is read
+	exitErr  error         // why it exited; read only after exited is closed
+
+	probeMu     sync.Mutex
+	ready       bool
+	readyCh     chan struct{} // closed while ready is true; replaced on InvalidateReady
+	waiters     int
+	probeGen    uint64
+	probeCancel context.CancelFunc
 }
 
 func (s *Supervisor) start(group string, spec Spec) (*Process, error) {
-	p := &Process{s: s, group: group, spec: spec, log: s.log.With("group", group, "process", spec.Name)}
-	s.outMu.Lock()
-	s.outputOf(group, spec.Name).setFile(spec.LogFile, s.opts)
-	s.outMu.Unlock()
+	p := &Process{
+		s:      s,
+		group:  group,
+		spec:   spec,
+		log:    s.log.With("group", group, "process", spec.Name),
+		stopCh: make(chan struct{}),
+	}
+	_, o := s.ensureOutput(group, spec.Name)
+	o.setFile(spec.LogFile, s.opts)
 	for _, note := range spec.Notes {
 		s.writeLine(group, spec.Name, "barn: "+note)
 	}
@@ -371,7 +390,11 @@ func (p *Process) startRun() error {
 		releasePort(port)
 		return fmt.Errorf("starting Process %q: %w", spec.Name, err)
 	}
-	r := &run{port: port, cmd: cmd, exited: make(chan struct{})}
+	var addr string
+	if port != 0 {
+		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	}
+	r := &run{port: port, addr: addr, cmd: cmd, procDone: make(chan struct{}), exited: make(chan struct{}), readyCh: make(chan struct{})}
 	outputRead := make(chan struct{})
 	p.s.readers.Go(func() {
 		defer close(outputRead)
@@ -389,6 +412,9 @@ func (p *Process) startRun() error {
 // unless it was stopped.
 func (p *Process) wait(r *run, outputRead <-chan struct{}) {
 	r.exitErr = r.cmd.Wait()
+	// Mark process terminated before releasing its port so ReadyAddr never
+	// hands out an address whose port is already free for reuse.
+	close(r.procDone)
 	releasePort(r.port)
 	// Its last output goes in before anything reports the exit. A
 	// grandchild still holding the pipe can't hold this up for long.
@@ -496,23 +522,218 @@ func (p *Process) Command() string {
 	return p.command
 }
 
+// ReadyAddr returns the loopback address of the Process's current run if it
+// is running, already verified ready, and hasn't stopped or exited. This is
+// the zero-allocation fast path for requests to an already-started Process.
+func (p *Process) ReadyAddr() (string, bool) {
+	p.mu.Lock()
+	r, state, stopped := p.run, p.state, p.stopped
+	p.mu.Unlock()
+	if stopped || state != StateRunning || r == nil {
+		return "", false
+	}
+	select {
+	case <-r.procDone:
+		return "", false
+	default:
+	}
+	r.probeMu.Lock()
+	ready := r.ready
+	r.probeMu.Unlock()
+	if !ready {
+		return "", false
+	}
+	p.mu.Lock()
+	stillCurrent := !p.stopped && p.state == StateRunning && p.run == r
+	p.mu.Unlock()
+	if !stillCurrent {
+		return "", false
+	}
+	select {
+	case <-r.procDone:
+		return "", false
+	default:
+		return r.addr, true
+	}
+}
+
+// InvalidateReady clears the cached readiness of the current run if it is
+// serving addr, forcing subsequent requests to probe until the server accepts
+// connections again (e.g. after an in-process dev server reload).
+func (p *Process) InvalidateReady(addr string) {
+	p.mu.Lock()
+	r := p.run
+	p.mu.Unlock()
+	if r == nil || (addr != "" && r.addr != addr) {
+		return
+	}
+	r.probeMu.Lock()
+	if r.ready {
+		r.ready = false
+		r.readyCh = make(chan struct{})
+	}
+	r.probeMu.Unlock()
+}
+
 // WaitUp waits until the Process accepts TCP connections on its port: it
 // (or something it started) listens on the port and a connection to it
 // succeeds (see listening for why both). It fails if the Process exits
 // first, isn't running, or ctx is done.
 func (p *Process) WaitUp(ctx context.Context) error {
-	var dialer net.Dialer
+	_, err := p.WaitAddr(ctx)
+	return err
+}
+
+// WaitAddr waits until the Process accepts TCP connections on its port (see
+// WaitUp) and returns the loopback address of the ready run. If the run was
+// previously marked ready, WaitAddr verifies the socket still accepts
+// connections and re-probes if a self-restarting dev server temporarily
+// closed its listening socket. Returns ErrStopped if the Process is stopping
+// or stopped so callers never route to a dying run.
+func (p *Process) WaitAddr(ctx context.Context) (string, error) {
 	for {
 		p.mu.Lock()
-		r, state := p.run, p.state
+		r, state, stopped := p.run, p.state, p.stopped
 		p.mu.Unlock()
 		switch {
+		case stopped:
+			return "", ErrStopped
 		case state == StateFailed:
-			return fmt.Errorf("Process %q has failed: it crashed %d times within %g minutes; see its output with `barn logs %s`",
+			return "", fmt.Errorf("Process %q has failed: it crashed %d times within %g minutes; see its output with `barn logs %s`",
 				p.spec.Name, MaxCrashes, CrashWindow.Minutes(), p.spec.Name)
 		case r == nil:
-			return fmt.Errorf("Process %q is %s", p.spec.Name, state)
+			return "", fmt.Errorf("Process %q is %s", p.spec.Name, state)
 		}
+		select {
+		case <-r.procDone:
+			<-r.exited
+			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+				p.spec.Name, r.port, r.exitErr)
+		default:
+		}
+
+		r.probeMu.Lock()
+		wasReady := r.ready
+		r.probeMu.Unlock()
+		if wasReady {
+			// Quick verification without /proc scan: if the process is still
+			// listening and hasn't been stopped or replaced, return at once; if
+			// it closed its port to reload, reset readiness and wait again.
+			dctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+			var d net.Dialer
+			conn, err := d.DialContext(dctx, "tcp", r.addr)
+			cancel()
+			if err == nil {
+				conn.Close()
+				p.mu.Lock()
+				stillStopped := p.stopped
+				stillCurrent := p.run == r && p.state == StateRunning
+				p.mu.Unlock()
+				if stillStopped {
+					return "", ErrStopped
+				}
+				if !stillCurrent {
+					continue
+				}
+				select {
+				case <-r.procDone:
+					<-r.exited
+					return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+						p.spec.Name, r.port, r.exitErr)
+				default:
+					return r.addr, nil
+				}
+			}
+			p.InvalidateReady(r.addr)
+		}
+
+		readyCh := p.beginProbe(r)
+		select {
+		case <-readyCh:
+			p.endProbe(r)
+			p.mu.Lock()
+			stillStopped := p.stopped
+			stillCurrent := p.run == r && p.state == StateRunning
+			p.mu.Unlock()
+			if stillStopped {
+				return "", ErrStopped
+			}
+			if !stillCurrent {
+				continue
+			}
+			select {
+			case <-r.procDone:
+				<-r.exited
+				return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+					p.spec.Name, r.port, r.exitErr)
+			default:
+				return r.addr, nil
+			}
+		case <-p.stopCh:
+			p.endProbe(r)
+			return "", ErrStopped
+		case <-r.procDone:
+			p.endProbe(r)
+			<-r.exited
+			return "", fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
+				p.spec.Name, r.port, r.exitErr)
+		case <-ctx.Done():
+			p.endProbe(r)
+			return "", fmt.Errorf("Process %q did not accept connections on port %d: %w",
+				p.spec.Name, r.port, context.Cause(ctx))
+		}
+	}
+}
+
+// beginProbe ensures a single readiness prober goroutine is active for r
+// while at least one WaitAddr caller is waiting, returning the readiness
+// channel to wait on.
+func (p *Process) beginProbe(r *run) <-chan struct{} {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	r.waiters++
+	ch := r.readyCh
+	if r.ready {
+		return ch
+	}
+	if r.probeCancel != nil {
+		return ch
+	}
+	probeCtx, cancel := context.WithCancel(context.Background())
+	r.probeGen++
+	gen := r.probeGen
+	r.probeCancel = cancel
+	go p.probeReady(probeCtx, r, gen, ch)
+	return ch
+}
+
+// endProbe decrements the waiter count for r and cancels its prober if no
+// caller is waiting any more.
+func (p *Process) endProbe(r *run) {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	r.waiters--
+	if r.waiters == 0 && r.probeCancel != nil {
+		r.probeCancel()
+		r.probeCancel = nil
+	}
+}
+
+// probeReady polls until r's process group listens on r.port and accepts a
+// TCP connection, closing ch and marking r ready once it does.
+func (p *Process) probeReady(ctx context.Context, r *run, gen uint64, ch chan struct{}) {
+	defer func() {
+		r.probeMu.Lock()
+		if r.probeGen == gen && r.probeCancel != nil {
+			r.probeCancel()
+			r.probeCancel = nil
+		}
+		r.probeMu.Unlock()
+	}()
+	var dialer net.Dialer
+	delay := 5 * time.Millisecond
+	const maxDelay = 25 * time.Millisecond
+	for {
 		// The command leads its own process group (Setpgid).
 		ok, err := listening(r.port, r.cmd.Process.Pid)
 		if err != nil {
@@ -521,20 +742,41 @@ func (p *Process) WaitUp(ctx context.Context) error {
 			ok = true
 		}
 		if ok {
-			addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(r.port))
-			if conn, err := dialer.DialContext(ctx, "tcp", addr); err == nil {
+			dctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+			conn, err := dialer.DialContext(dctx, "tcp", r.addr)
+			cancel()
+			if err == nil {
 				conn.Close()
-				return nil
+				r.probeMu.Lock()
+				if r.probeGen == gen && r.readyCh == ch {
+					r.ready = true
+					select {
+					case <-ch:
+					default:
+						close(ch)
+					}
+					// Retire this prober atomically with publishing readiness so
+					// a concurrent InvalidateReady cannot observe a stale
+					// non-nil probeCancel and skip launching a fresh prober.
+					if r.probeCancel != nil {
+						cancel := r.probeCancel
+						r.probeCancel = nil
+						cancel()
+					}
+				}
+				r.probeMu.Unlock()
+				return
 			}
 		}
 		select {
-		case <-r.exited:
-			return fmt.Errorf("Process %q exited before accepting connections on port %d: %v",
-				p.spec.Name, r.port, r.exitErr)
+		case <-r.procDone:
+			return
 		case <-ctx.Done():
-			return fmt.Errorf("Process %q did not accept connections on port %d: %w",
-				p.spec.Name, r.port, context.Cause(ctx))
-		case <-time.After(25 * time.Millisecond):
+			return
+		case <-time.After(delay):
+			if delay < maxDelay {
+				delay = min(delay*2, maxDelay)
+			}
 		}
 	}
 }
@@ -546,10 +788,13 @@ func (p *Process) stop(ctx context.Context) {
 	p.mu.Lock()
 	// Stopping a Process that was running, or about to restart, is an
 	// event; stopping one that failed or was already stopped isn't.
-	if !p.stopped && (p.state == StateRunning || p.state == StateRestarting) {
-		defer p.emitStopped()
+	if !p.stopped {
+		if p.state == StateRunning || p.state == StateRestarting {
+			defer p.emitStopped()
+		}
+		p.stopped = true
+		close(p.stopCh)
 	}
-	p.stopped = true
 	if p.timer != nil {
 		p.timer.Stop()
 		p.timer = nil

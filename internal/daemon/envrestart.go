@@ -37,6 +37,8 @@ func (d *Daemon) restartRunningOf(s *served, cfg worktreeConfig, which func(reci
 	}
 	d.log.Info(why, "project", s.project, "dir", s.dir, "processes", names)
 	d.stopProcesses(s, names)
+	d.serveServices(cfg.Services)
+	d.warmDirectServices(s.ctx, cfg.Services)
 	for _, spec := range d.specs(s, cfg, procs) {
 		if _, err := d.startProcess(s, spec, true); err != nil {
 			d.log.Error(why, "project", s.project, "dir", s.dir, "err", err)
@@ -62,8 +64,8 @@ func (d *Daemon) restartRunning(s *served, why string) {
 
 // servedWorktree is the served Worktree at dir, or nil.
 func (d *Daemon) servedWorktree(dir string) *served {
-	d.servedMu.Lock()
-	defer d.servedMu.Unlock()
+	d.servedMu.RLock()
+	defer d.servedMu.RUnlock()
 	return d.served[dir]
 }
 

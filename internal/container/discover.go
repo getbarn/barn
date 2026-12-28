@@ -93,3 +93,63 @@ func (e *Discovered) Exec(ctx context.Context, name string, cmd []string) (Outpu
 	e.forget(d, err)
 	return out, err
 }
+
+func (e *Discovered) SupportsHostNetwork(ctx context.Context) (bool, error) {
+	d, err := e.get(ctx)
+	if err != nil {
+		return false, err
+	}
+	ok, err := d.SupportsHostNetwork(ctx)
+	e.forget(d, err)
+	return ok, err
+}
+
+func (e *Discovered) SpecMatches(ctx context.Context, spec Spec) (bool, error) {
+	d, err := e.get(ctx)
+	if err != nil {
+		return false, err
+	}
+	ok, err := d.SpecMatches(ctx, spec)
+	e.forget(d, err)
+	return ok, err
+}
+
+func (e *Discovered) StartVerified(ctx context.Context, spec Spec) (string, string, error) {
+	d, err := e.get(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	id, addr, err := d.StartVerified(ctx, spec)
+	e.forget(d, err)
+	return id, addr, err
+}
+
+func (e *Discovered) InspectService(ctx context.Context, name, expectedService string, port int) (string, string, bool, error) {
+	d, err := e.get(ctx)
+	if err != nil {
+		return "", "", false, err
+	}
+	id, addr, running, err := d.InspectService(ctx, name, expectedService, port)
+	e.forget(d, err)
+	return id, addr, running, err
+}
+
+func (e *Discovered) ExecVerified(ctx context.Context, name, expectedID, expectedService string, cmd []string) (Output, error) {
+	d, err := e.get(ctx)
+	if err != nil {
+		return Output{}, err
+	}
+	out, err := d.ExecVerified(ctx, name, expectedID, expectedService, cmd)
+	e.forget(d, err)
+	return out, err
+}
+
+func (e *Discovered) StopVerified(ctx context.Context, name, expectedID, expectedService string) error {
+	d, err := e.get(ctx)
+	if err != nil {
+		return err
+	}
+	err = d.StopVerified(ctx, name, expectedID, expectedService)
+	e.forget(d, err)
+	return err
+}

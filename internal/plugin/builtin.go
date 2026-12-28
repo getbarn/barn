@@ -2,8 +2,8 @@ package plugin
 
 // lookup returns the installed Plugin name.
 func (h *Host) lookup(name string) (Plugin, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	p, ok := h.plugins[name]
 	return p, ok
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/getbarn/barn/internal/proxy"
 	"github.com/getbarn/barn/internal/recipe"
 	"github.com/getbarn/barn/internal/registry"
+	"github.com/getbarn/barn/internal/service"
 	"github.com/getbarn/barn/internal/supervisor"
 )
 
@@ -35,8 +36,9 @@ const DefaultIdleTimeout = 15 * time.Minute
 // nothing runs until the first request for the Domain starts them.
 type served struct {
 	worktreeRef
-	project string
-	group   string // the Supervisor group running the Worktree's Processes
+	project     string
+	projectPath string
+	group       string // the Supervisor group running the Worktree's Processes
 
 	// ctx is cancelled when the Domain stops being served, which ends a
 	// start in progress.
@@ -134,7 +136,7 @@ func (d *Daemon) serveProject(p registry.Project) {
 // starts its always Processes once it is Ready. Its lazy Processes start on
 // the first request for the Domain.
 func (d *Daemon) serveWorktree(p registry.Project, w worktreeRef) {
-	s := &served{worktreeRef: w, project: p.Name, group: w.dir}
+	s := &served{worktreeRef: w, project: p.Name, projectPath: p.Path, group: w.dir}
 	s.pluginsGen.Store(d.pluginsGen.Load())
 	s.ctx, s.cancel = context.WithCancel(d.stopping)
 	s.activity = activity.New(d.cfg.Clock, DefaultIdleTimeout, func() { d.goIdle(s) })
@@ -165,6 +167,22 @@ func (d *Daemon) startAlways(s *served) {
 		if s.ctx.Err() != nil {
 			return // stopWorktree
 		}
+		resolved, err := d.plugins.ResolveDir(s.dir)
+		if err != nil {
+			d.log.Error("starting always Processes", "project", s.project, "dir", s.dir, "err", err)
+			return
+		}
+		hasAlways := false
+		for _, proc := range resolved.Processes {
+			if proc.StartMode == recipe.Always {
+				hasAlways = true
+				break
+			}
+		}
+		if !hasAlways {
+			releaseAlwaysServices(s)
+			return
+		}
 		cfg, err := d.resolveWorktree(s.ctx, s.dir)
 		if err != nil {
 			d.log.Error("starting always Processes", "project", s.project, "dir", s.dir, "err", err)
@@ -176,7 +194,9 @@ func (d *Daemon) startAlways(s *served) {
 				always = append(always, proc)
 			}
 		}
+		d.serveServices(cfg.Services)
 		d.holdAlwaysServices(s, cfg.Resolved)
+		d.warmDirectServices(s.ctx, cfg.Services)
 		for _, spec := range d.specs(s, cfg, always) {
 			if _, err := d.startProcess(s, spec, false); err != nil {
 				d.log.Error("starting always Process", "project", s.project, "dir", s.dir, "err", err)
@@ -373,6 +393,7 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 		return "", fmt.Errorf("Project %q has no Primary Process: declare one in %s, "+
 			"for example [processes.web] with command = \"…\" and primary = true", s.project, config.FileName)
 	}
+	d.warmDirectServices(s.ctx, cfg.Services)
 	timeout := cmp.Or(cfg.StartTimeout, StartTimeout)
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
@@ -399,6 +420,38 @@ func (d *Daemon) bootWorktree(s *served, st *startAttempt) (string, error) {
 			"if it needs longer, raise start_timeout in %s", primary, timeout, config.FileName)
 	}
 	return "", se
+}
+
+// warmDirectServices registers and starts any declared Services that are
+// effectively in direct (service_proxy = false + host_network) mode before
+// Processes launch, using their own StartTimeout budget (including engine
+// capability discovery) rather than consuming the Primary Process's
+// start_timeout. Bridge-fallback and proxied Services stay lazy.
+func (d *Daemon) warmDirectServices(ctx context.Context, svcs []service.Ref) {
+	if d.serviceProxy() || len(svcs) == 0 {
+		return
+	}
+	d.serveServices(svcs)
+	wctx, cancel := context.WithTimeout(ctx, service.DefaultStartTimeout)
+	defer cancel()
+	var direct []service.Ref
+	for _, svc := range svcs {
+		if d.services.IsDirect(wctx, svc.Name()) {
+			direct = append(direct, svc)
+		}
+	}
+	if len(direct) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, svc := range direct {
+		wg.Go(func() {
+			if err := d.services.Up(wctx, svc.Name()); err != nil && ctx.Err() == nil {
+				d.log.Warn("warming direct Service for Worktree", "service", svc.Name(), "err", err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // waitForRouted waits, within ctx, for the other HTTP Processes in started
@@ -531,28 +584,43 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		return "", fmt.Errorf("%s: %w", domain, proxy.ErrUnknownDomain)
 	}
 	// Once started, the Supervisor keeps the Process going: a crash
-	// restarts it on a new port, or marks it failed.
-	proc, ok := d.supervisor.Process(s.group, process)
-	if !ok {
-		s.mu.Lock()
-		manual := st.manual[process]
-		s.mu.Unlock()
-		if manual {
-			return "", fmt.Errorf("Process %q of Project %q isn't running; it is manual, so start it with `barn up %s`",
-				process, s.project, process)
+	// restarts it on a new port, or marks it failed. Re-resolve if a Process
+	// reference stops mid-flight (e.g. during an .env or domain restart).
+	for attempt := range 3 {
+		proc, ok := d.supervisor.Process(s.group, process)
+		if !ok {
+			s.mu.Lock()
+			manual := st.manual[process]
+			s.mu.Unlock()
+			if manual {
+				return "", fmt.Errorf("Process %q of Project %q isn't running; it is manual, so start it with `barn up %s`",
+					process, s.project, process)
+			}
+			// `barn down <process>` stopped it: start it again, as after
+			// Idle.
+			s.mu.Lock()
+			if s.start == st {
+				s.start = nil
+			}
+			s.mu.Unlock()
+			return r.Upstream(ctx, domain, waitForPreparation)
 		}
-		// `barn down <process>` stopped it: start it again, as after
-		// Idle.
-		s.mu.Lock()
-		if s.start == st {
-			s.start = nil
+		if addr, ok := proc.ReadyAddr(); ok {
+			return addr, nil
 		}
-		s.mu.Unlock()
-		return r.Upstream(ctx, domain, waitForPreparation)
-	}
-	ctx, cancel := context.WithTimeout(ctx, StartTimeout)
-	defer cancel()
-	if err := proc.WaitUp(ctx); err != nil {
+		wctx, cancel := context.WithTimeout(ctx, StartTimeout)
+		addr, err := proc.WaitAddr(wctx)
+		cancel()
+		if err == nil {
+			return addr, nil
+		}
+		if errors.Is(err, supervisor.ErrStopped) && ctx.Err() == nil && s.ctx.Err() == nil && attempt < 2 {
+			// Synchronize with any in-progress restartRunningOf / down holding
+			// s.lifecycle so we pick up the replacement Process cleanly.
+			s.lifecycle.Lock()
+			s.lifecycle.Unlock()
+			continue
+		}
 		if ctx.Err() != nil {
 			return "", err
 		}
@@ -560,7 +628,7 @@ func (r router) Upstream(ctx context.Context, domain string, waitForPreparation 
 		return "", &proxy.StartError{Process: process, Command: proc.Command(),
 			Output: d.lastOutput(s.group, process), Crashed: true, Err: err}
 	}
-	return proc.Addr(), nil
+	return "", fmt.Errorf("Process %q was stopped", process)
 }
 
 // StaticDir is the static directory of the Process requests for domain go
@@ -583,6 +651,27 @@ func (r router) StaticDir(domain string) string {
 	return st.static[process]
 }
 
+// InvalidateUpstream clears cached readiness on the Process serving domain at
+// addr so the next Upstream call probes until it accepts connections again.
+func (r router) InvalidateUpstream(domain, addr string) {
+	s, process, ok := r.d.route(domain)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	st := s.start
+	s.mu.Unlock()
+	if st == nil || !isDone(st) || st.err != nil {
+		return
+	}
+	if process == "" {
+		process = st.primary
+	}
+	if proc, ok := r.d.supervisor.Process(s.group, process); ok {
+		proc.InvalidateReady(addr)
+	}
+}
+
 // RedirectTarget is the Primary Domain of the Worktree whose Domain or
 // Alias is domain, when that isn't domain itself: page loads there are
 // redirected to it. <process>.<domain> hosts are no Worktree's Domain or
@@ -600,9 +689,9 @@ var _ proxy.StaticRouter = router{}
 
 // worktreeState is the state of the Worktree at dir.
 func (d *Daemon) worktreeState(dir string) string {
-	d.servedMu.Lock()
+	d.servedMu.RLock()
 	s, ok := d.served[dir]
-	d.servedMu.Unlock()
+	d.servedMu.RUnlock()
 	if !ok {
 		return ""
 	}
@@ -640,16 +729,35 @@ func (d *Daemon) route(host string) (s *served, process string, ok bool) {
 // servedAt finds the Worktree whose Domain, or one of whose Aliases, is
 // domain.
 func (d *Daemon) servedAt(domain string) (*served, bool) {
-	if target, ok := d.aliasTarget(domain); ok {
-		domain = target
-	}
 	host, ok := strings.CutSuffix(domain, "."+d.rootDomain())
 	if !ok {
 		return nil, false
 	}
-	d.servedMu.Lock()
-	defer d.servedMu.Unlock()
+	d.servedMu.RLock()
 	s, ok := d.servedHosts[host]
+	d.servedMu.RUnlock()
+	if ok {
+		return s, true
+	}
+	aliasName, projectLabel, found := strings.Cut(host, ".")
+	if !found {
+		return nil, false
+	}
+	p, a, ok := d.registry.LookupAlias(projectLabel, aliasName)
+	if !ok {
+		return nil, false
+	}
+	targetHost := projectLabel
+	if a.Worktree != "" {
+		label, ok := d.registry.WorktreeLabel(p.Path, a.Worktree)
+		if !ok {
+			return nil, false
+		}
+		targetHost = label + "." + projectLabel
+	}
+	d.servedMu.RLock()
+	s, ok = d.servedHosts[targetHost]
+	d.servedMu.RUnlock()
 	return s, ok
 }
 
