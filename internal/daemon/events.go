@@ -84,6 +84,8 @@ func (d *Daemon) projectListCtx(ctx context.Context) api.ProjectList {
 				return list
 			}
 			w = d.withState(w)
+			mark := d.registry.Mark(p.Path, w.Name)
+			w.Opened, w.Pinned = mark.Opened, mark.Pinned
 			if !w.Main {
 				w.Merge = d.mergeStatus(p.Path, ap.DefaultBranch, w.Path)
 				w.Created = gitrepo.Created(w.Path)

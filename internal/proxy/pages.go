@@ -31,6 +31,13 @@ func isPageLoad(r *http.Request) bool {
 	return r.Method == http.MethodGet && isNavigation(r)
 }
 
+// isFramed reports whether a page load is of a frame inside another page,
+// which nobody opened by itself. Browsers say so in Sec-Fetch-Dest.
+func isFramed(r *http.Request) bool {
+	dest := r.Header.Get("Sec-Fetch-Dest")
+	return dest != "" && dest != "document"
+}
+
 // redirectToPrimaryDomain sends a browser to the same path and query on
 // primary, the Primary Domain of the Worktree it asked for (ADR 0006). The
 // redirect is temporary and not cached, so removing the Alias undoes it.

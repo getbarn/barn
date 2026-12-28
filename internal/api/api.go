@@ -28,6 +28,8 @@
 //	POST /v1/worktree/remove   RemoveRequest -> RemoveResponse  (Remove a linked Worktree:
 //	                    with preview, only say what removing it would lose; otherwise
 //	                    remove it, if it is still as the preview showed)
+//	POST /v1/worktree/pin      PinRequest -> PinResponse  (keep the Worktree first on the
+//	                    Dashboard's Home page, or stop)
 //	POST /v1/worktrees/remove  RemoveAllRequest -> RemoveAllResponse  (Remove several
 //	                    Worktrees, each as POST /v1/worktree/remove would, one at a
 //	                    time, with a result for each; always 200 once the body is read)
@@ -124,6 +126,12 @@ type Worktree struct {
 	// add`); zero for the main Worktree, which is the clone itself. Only
 	// GET /v1/projects and GET /v1/events fill it in.
 	Created time.Time `json:"created,omitzero"`
+	// Opened is when a browser last loaded a page of the Worktree, by any
+	// of its Domains; zero if none has. Pinned is when the developer pinned
+	// it (POST /v1/worktree/pin); zero if it isn't pinned. Only
+	// GET /v1/projects and GET /v1/events fill them in.
+	Opened time.Time `json:"opened,omitzero"`
+	Pinned time.Time `json:"pinned,omitzero"`
 	// StaleEnvKeys are the keys in the Worktree's env files, outside its
 	// Env Patch, whose values name a host under a Root Domain Barn no
 	// longer serves (as in Info). Never their values. Only GET /v1/projects
@@ -346,6 +354,24 @@ type UnlockResponse struct {
 	Worktree string `json:"worktree"`
 	// Unlocked is false when it wasn't locked, so nothing changed.
 	Unlocked bool `json:"unlocked"`
+}
+
+// PinRequest is the body of POST /v1/worktree/pin.
+type PinRequest struct {
+	// Dir is an absolute path inside the Linked Project.
+	Dir string `json:"dir"`
+	// Worktree names the Worktree, as in ControlRequest; empty means the
+	// one containing Dir.
+	Worktree string `json:"worktree,omitempty"`
+	// Pinned is whether to pin it or unpin it.
+	Pinned bool `json:"pinned"`
+}
+
+// PinResponse says whether the Worktree is pinned now.
+type PinResponse struct {
+	// Worktree is the Worktree's directory.
+	Worktree string `json:"worktree"`
+	Pinned   bool   `json:"pinned"`
 }
 
 // RemoveResponse is what removing a linked Worktree would lose (a preview),
