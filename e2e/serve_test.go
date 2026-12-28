@@ -281,3 +281,33 @@ func TestProxyWaitsThroughSelfRestartingProcessInsteadOf502(t *testing.T) {
 		t.Fatalf("request during server reload = %+v", second)
 	}
 }
+
+func TestBrowserGetsAnErrorPageWhenARunningProcessStopsListening(t *testing.T) {
+	t.Parallel()
+	d := testkit.StartDaemon(t)
+	reloadFile := filepath.Join(t.TempDir(), "reload")
+	command := "echo watching-for-changes; exec " + testkit.TestServer(t) + " --name web --reload-when " + reloadFile + " --reload-gap 1h"
+	repo := gitfixture.New(t, "serve-stuck").
+		WriteFile("barn.toml", "start_timeout = \"1s\"\n"+processConfig(command)).
+		Commit("a dev server that stays up without listening after an error")
+	d.MustRunCLI(repo.Dir, "link")
+	d.GetServer("https://serve-stuck.localhost/")
+	writeTestFile(t, reloadFile, "")
+	eventually(t, "the server to stop listening", func() bool {
+		_, err := os.Stat(reloadFile + ".closed")
+		return err == nil
+	})
+
+	page := d.Navigate("https://serve-stuck.localhost/")
+
+	if page.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("status %d, want 504:\n%s", page.StatusCode, page.Body)
+	}
+	assertContains(t, page.Body, "accepting connections")
+	assertContains(t, page.Body, "stopped accepting connections")
+	assertContains(t, page.Body, "within 1s")
+	assertContains(t, page.Body, "watching-for-changes")
+	if strings.Contains(page.Body, "crashed") {
+		t.Errorf("the page says the running Process crashed:\n%s", page.Body)
+	}
+}

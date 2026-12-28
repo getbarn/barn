@@ -84,15 +84,20 @@ func writeLocalhost(w http.ResponseWriter, r *http.Request, domain, root string,
 }
 
 // writeStartErrorPage explains why the Domain's Primary Process didn't start,
-// or isn't running after a crash.
+// isn't running after a crash, or no longer accepts connections.
 func writeStartErrorPage(w http.ResponseWriter, domain string, e *StartError) {
 	status := http.StatusBadGateway
-	if e.TimedOut {
+	if e.TimedOut || e.Unresponsive {
 		status = http.StatusGatewayTimeout
 	}
 	title, what, retry := "The Primary Process didn't start", "Barn couldn't start the Process",
 		"Fix the problem, then reload this page to start it again."
-	if e.Crashed {
+	switch {
+	case e.Unresponsive:
+		title, what, retry = "The Primary Process isn't accepting connections", "Barn can't connect to the Process",
+			"A server that restarts itself may have stopped on an error: fix the problem, then reload this page. "+
+				"If that doesn't help, run <code>barn restart</code>."
+	case e.Crashed:
 		title, what, retry = "The Primary Process crashed", "The Process crashed",
 			"Barn restarts a crashed Process after a short wait, unless it has crashed too often: then fix the problem "+
 				"and run <code>barn restart</code>. Reload this page once it is running again."

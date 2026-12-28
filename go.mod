@@ -6,7 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/caddyserver/caddy/v2 v2.11.7
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/getbarn/plugins v0.0.0-20261227132625-f09eb287846f
+	github.com/getbarn/plugins v0.0.0-20261228081956-2b20e5dc6d10
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/sys v0.48.0
