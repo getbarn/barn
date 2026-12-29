@@ -16,6 +16,9 @@
 // binds the port, so nothing else can take it, but never listens, so
 // connections are refused.
 //
+// With --own-group it serves from a child in a process group of its own, as
+// Laravel's `artisan serve` does with several workers.
+//
 // It exits when the process that started it (the daemon) is gone, so a test
 // binary that is killed (a timeout, Ctrl-C) doesn't leave it running. Start
 // it with `exec` for that to work.
@@ -31,6 +34,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -57,8 +61,16 @@ func main() {
 	readyFile := flag.String("ready-file", "", "create this file once listening")
 	reloadWhen := flag.String("reload-when", "", "once listening, close the listener for --reload-gap then re-listen as soon as this file exists")
 	reloadGap := flag.Duration("reload-gap", 400*time.Millisecond, "how long --reload-when keeps the port closed before re-listening")
+	ownGroup := flag.Bool("own-group", false, "serve from a child that leads its own process group")
 	flag.Parse()
 	go exitWhenOrphaned()
+	if *ownGroup {
+		cmd := exec.Command(os.Args[0], append(os.Args[1:], "--own-group=false")...)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		fmt.Fprintln(os.Stderr, "testserver: child:", cmd.Run())
+		os.Exit(1)
+	}
 	if *port == "" {
 		fmt.Fprintln(os.Stderr, "testserver: no --port and no $PORT")
 		os.Exit(2)

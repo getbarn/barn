@@ -244,6 +244,20 @@ func TestPlainHTTPOnlyRedirectsLocalhostNames(t *testing.T) {
 	}
 }
 
+// Laravel 13.46+'s `artisan serve` does this when it has several workers (#158).
+func TestServesAProcessThatListensInItsOwnProcessGroup(t *testing.T) {
+	t.Parallel()
+	d := testkit.StartDaemon(t)
+	repo := gitfixture.New(t, "serve-own-group").
+		WriteFile("barn.toml", processConfig(testkit.TestServer(t)+" --name web --own-group")).
+		Commit("server in its own process group")
+	d.MustRunCLI(repo.Dir, "link")
+
+	if got := d.GetServer("https://serve-own-group.localhost/one"); got.Name != "web" || got.Path != "/one" {
+		t.Fatalf("response = %+v", got)
+	}
+}
+
 func TestProxyWaitsThroughSelfRestartingProcessInsteadOf502(t *testing.T) {
 	t.Parallel()
 	d := testkit.StartDaemon(t)

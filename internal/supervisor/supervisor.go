@@ -58,7 +58,7 @@ type Spec struct {
 }
 
 // StopTimeout is how long a Process gets to exit after SIGTERM before its
-// process group is killed.
+// session is killed.
 const StopTimeout = 5 * time.Second
 
 // Supervisor runs Processes in groups, one group per Worktree. It is safe for
@@ -382,9 +382,9 @@ func (p *Process) startRun() error {
 		return fmt.Errorf("starting Process %q: %w", spec.Name, err)
 	}
 	cmd.Stdout, cmd.Stderr = outW, outW
-	// Its own process group, so stopping it also stops whatever the shell
-	// started.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Its own session, so stopping it also stops whatever the shell started,
+	// including what moved to a process group of its own (see session.go).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	err = cmd.Start()
 	outW.Close()
 	if err != nil {
@@ -418,6 +418,15 @@ func (p *Process) wait(r *run, outputRead <-chan struct{}) {
 	// hands out an address whose port is already free for reuse.
 	close(r.procDone)
 	releasePort(r.port)
+	// What a crashed command leaves running would hold its port, and pile up
+	// with every restart. When it is being stopped, stop gives them time to
+	// exit first.
+	p.mu.Lock()
+	stopped := p.stopped
+	p.mu.Unlock()
+	if !stopped {
+		p.killSession(r)
+	}
 	// Its last output goes in before anything reports the exit. A
 	// grandchild still holding the pipe can't hold this up for long.
 	select {
@@ -735,7 +744,7 @@ func (p *Process) endProbe(r *run) {
 	}
 }
 
-// probeReady polls until r's process group listens on r.port and accepts a
+// probeReady polls until r's session listens on r.port and accepts a
 // TCP connection, closing ch and marking r ready once it does.
 func (p *Process) probeReady(ctx context.Context, r *run, gen uint64, ch chan struct{}) {
 	defer func() {
@@ -750,7 +759,7 @@ func (p *Process) probeReady(ctx context.Context, r *run, gen uint64, ch chan st
 	delay := 5 * time.Millisecond
 	const maxDelay = 25 * time.Millisecond
 	for {
-		// The command leads its own process group (Setpgid).
+		// The command leads its own session (Setsid).
 		ok, err := listening(r.port, r.cmd.Process.Pid)
 		if err != nil {
 			// Without the socket table, the connection alone decides.
@@ -798,8 +807,8 @@ func (p *Process) probeReady(ctx context.Context, r *run, gen uint64, ch chan st
 }
 
 // stop stops the Process for good: it cancels a pending restart, and sends
-// SIGTERM to a running command's process group, then SIGKILL if it hasn't
-// exited after StopTimeout or when ctx is done.
+// SIGTERM to everything in a running command's session, then SIGKILL to what
+// hasn't exited after StopTimeout or when ctx is done.
 func (p *Process) stop(ctx context.Context) {
 	p.mu.Lock()
 	// Stopping a Process that was running, or about to restart, is an
@@ -823,19 +832,24 @@ func (p *Process) stop(ctx context.Context) {
 	if r == nil {
 		return
 	}
-	pgid := -r.cmd.Process.Pid
-	if err := syscall.Kill(pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := signalSession(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
 		p.log.Warn("signalling process", "err", err)
 	}
-	timer := time.NewTimer(StopTimeout)
-	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(ctx, StopTimeout)
+	defer cancel()
 	select {
 	case <-r.exited:
-	case <-timer.C:
+		// The shell may exit before what it started has.
+		waitSessionEmpty(ctx, r.cmd.Process.Pid)
 	case <-ctx.Done():
 	}
-	// Kill the whole group even if the shell already exited: its children
-	// may not have.
-	syscall.Kill(pgid, syscall.SIGKILL)
+	p.killSession(r)
 	<-r.exited
+}
+
+// killSession kills whatever is still running in r's session.
+func (p *Process) killSession(r *run) {
+	if err := killSession(r.cmd.Process.Pid); err != nil {
+		p.log.Warn("killing what the process left running", "err", err)
+	}
 }

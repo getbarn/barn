@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// listening reports whether a process in process group pgid (the run's
-// command and whatever it started) has a TCP socket listening on port that
+// listening reports whether a process in session sid (the run's command and
+// whatever it started; see session.go) has a TCP socket listening on port that
 // connections to 127.0.0.1 reach.
 //
 // WaitUp asks this as well as connecting, because a connection succeeding
@@ -19,7 +19,7 @@ import (
 // Barn's Process) may hold the port, and on WSL2 in mirrored networking
 // mode a connection to a loopback port nothing in Linux listens on is
 // sometimes accepted from outside Linux and then reset.
-func listening(port, pgid int) (bool, error) {
+func listening(port, sid int) (bool, error) {
 	inodes := map[string]bool{}
 	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		data, err := os.ReadFile(table)
@@ -34,15 +34,15 @@ func listening(port, pgid int) (bool, error) {
 	if len(inodes) == 0 {
 		return false, nil
 	}
-	// The run's command is the group leader, and usually the listener.
-	if holdsSocket(pgid, inodes) {
+	// The run's command is the session leader, and usually the listener.
+	if holdsSocket(sid, inodes) {
 		return true, nil
 	}
-	// Walk the process tree under pgid via /proc/<pid>/task/*/children first:
+	// Walk the process tree under sid via /proc/<pid>/task/*/children first:
 	// commands run under `sh -c` without `exec` listen in a child or grandchild,
 	// so checking descendants avoids scanning every process in /proc.
-	visited := map[int]bool{pgid: true}
-	queue := childPIDs(pgid)
+	visited := map[int]bool{sid: true}
+	queue := childPIDs(sid)
 	for len(queue) > 0 {
 		pid := queue[0]
 		queue = queue[1:]
@@ -50,19 +50,19 @@ func listening(port, pgid int) (bool, error) {
 			continue
 		}
 		visited[pid] = true
-		if processGroup(pid) == pgid && holdsSocket(pid, inodes) {
+		if inSession(pid, sid) && holdsSocket(pid, inodes) {
 			return true, nil
 		}
 		queue = append(queue, childPIDs(pid)...)
 	}
-	// Fallback for reparented grandchildren that kept pgid.
+	// Fallback for reparented grandchildren, which stay in the session.
 	procs, err := os.ReadDir("/proc")
 	if err != nil {
 		return false, err
 	}
 	for _, e := range procs {
 		pid, err := strconv.Atoi(e.Name())
-		if err == nil && !visited[pid] && processGroup(pid) == pgid && holdsSocket(pid, inodes) {
+		if err == nil && !visited[pid] && inSession(pid, sid) && holdsSocket(pid, inodes) {
 			return true, nil
 		}
 	}
@@ -123,22 +123,6 @@ func listenersIn(table []byte, port int, inodes map[string]bool) {
 			inodes[string(f[9])] = true
 		}
 	}
-}
-
-// processGroup is pid's process group, or 0 if it can't be read (it may
-// have exited).
-func processGroup(pid int) int {
-	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0
-	}
-	// pid (comm) state ppid pgrp ...; comm may contain spaces and parens.
-	f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
-	if len(f) < 3 {
-		return 0
-	}
-	pgrp, _ := strconv.Atoi(f[2])
-	return pgrp
 }
 
 // holdsSocket reports whether pid has one of the socket inodes open.
